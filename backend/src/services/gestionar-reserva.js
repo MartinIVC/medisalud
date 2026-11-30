@@ -4,6 +4,7 @@ const { withTransaction } = require('../db/transaction');
 const { HttpError } = require('../middleware/errors');
 const { buildCancellationNotice, buildRescheduleNotice } = require('../notifications/templates');
 const { recordAuditEvent } = require('./auditoria');
+const { assertNoPatientOverlap, assertNoBoxOverlap } = require('./conflictos-cita');
 
 function isEmailProviderConfigured(env = process.env) {
   return Boolean((env.SENDGRID_API_KEY && env.SENDGRID_FROM) || env.SMTP_HOST);
@@ -150,7 +151,7 @@ async function manageReservation({
 
     const found = await client.query(
       `SELECT c.id, c.codigo_reserva, c.agenda_id, c.medico_id, c.estado,
-              c.paciente_nombre, c.paciente_email, c.paciente_telefono,
+              c.paciente_rut, c.paciente_nombre, c.paciente_email, c.paciente_telefono,
               TO_CHAR(a.fecha, 'YYYY-MM-DD') AS fecha,
               TO_CHAR(a.hora_inicio, 'HH24:MI') AS hora_inicio,
               TO_CHAR(a.hora_fin, 'HH24:MI') AS hora_fin,
@@ -311,7 +312,22 @@ async function manageReservation({
         'El nuevo horario ya no está disponible. Elige otro bloque.',
       );
     }
+    await assertNoPatientOverlap(client, {
+      pacienteRut: appointment.paciente_rut,
+      fecha: target.fecha,
+      horaInicio: target.hora_inicio,
+      horaFin: target.hora_fin,
+      excludeCitaId: reservationId,
+    });
 
+    await assertNoBoxOverlap(client, {
+      boxAtencion: target.box_atencion,
+      medicoId: target.medico_id,
+      fecha: target.fecha,
+      horaInicio: target.hora_inicio,
+      horaFin: target.hora_fin,
+      excludeCitaId: reservationId,
+    });
     const targetReserved = await client.query(
       `UPDATE agendas SET estado='RESERVADO', updated_at=NOW()
        WHERE id=$1 AND estado='DISPONIBLE' RETURNING id`,

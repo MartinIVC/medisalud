@@ -8,6 +8,7 @@ const { positiveInteger } = require('../schemas/inputs');
 const { withTransaction } = require('../db/transaction');
 const { HttpError } = require('../middleware/errors');
 const { recordAuditEvent, computeMinimalDiff } = require('../services/auditoria');
+const { assertNoDoctorBoxChangeConflict } = require('../services/conflictos-cita');
 
 const router = express.Router();
 const allowedFields = new Set(['rut', 'nombre', 'email', 'especialidad_id', 'box_atencion']);
@@ -382,6 +383,11 @@ router.put(
         }
 
         const prevData = existing.rows[0];
+        await assertNoDoctorBoxChangeConflict(client, {
+          medicoId: id,
+          previousBoxAtencion: prevData.box_atencion,
+          newBoxAtencion: values.boxAtencion,
+        });
         const nextData = {
           rut: values.rut,
           nombre: values.nombre,

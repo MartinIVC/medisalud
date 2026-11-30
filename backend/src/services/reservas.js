@@ -6,6 +6,7 @@ const { enqueueConfirmationEmail } = require('../notifications/queue');
 const { recordAuditEvent } = require('./auditoria');
 const { normalizeEmail } = require('../utils/email');
 const { hashSecretToken } = require('./verificacion-correo');
+const { assertNoPatientOverlap, assertNoBoxOverlap } = require('./conflictos-cita');
 
 const SERIALIZATION_MAX_ATTEMPTS = 5;
 const RESERVATION_LOCK_TIMEOUT = '1500ms';
@@ -202,6 +203,20 @@ async function createReservation({
           `El bloque de ${slot.hora_inicio} a ${slot.hora_fin} ya no está disponible.`,
         );
       }
+      await assertNoPatientOverlap(client, {
+        pacienteRut: normalizedValues.rut,
+        fecha: slot.fecha,
+        horaInicio: slot.hora_inicio,
+        horaFin: slot.hora_fin,
+      });
+
+      await assertNoBoxOverlap(client, {
+        boxAtencion: slot.box_atencion,
+        medicoId: slot.medico_id,
+        fecha: slot.fecha,
+        horaInicio: slot.hora_inicio,
+        horaFin: slot.hora_fin,
+      });
 
       const reserved = await client.query(
         `UPDATE agendas SET estado='RESERVADO', updated_at=CURRENT_TIMESTAMP
