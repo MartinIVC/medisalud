@@ -5,7 +5,7 @@ services:
     plan: free
     branch: main
     healthCheckPath: /api/health
-    buildCommand: npm ci --prefix backend && npm ci --prefix frontend && npm --prefix frontend run build
+    buildCommand: npm ci --prefix backend --omit=dev && npm ci --prefix frontend --include=dev && npm --prefix frontend run build
     startCommand: npm --prefix backend start
     envVars:
       - key: NODE_VERSION
