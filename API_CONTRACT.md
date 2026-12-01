@@ -43,6 +43,11 @@ Para `origen: "WEB"` (por defecto), el payload exige `autorizacion_reserva` emit
 
 Las reservas se ejecutan en PostgreSQL con aislamiento `SERIALIZABLE`, bloqueo pesimista y un límite de 1,5 s por espera de bloqueo. Los abortos de serialización se reintentan hasta cinco veces en total; si el conflicto persiste o vence la espera de bloqueo, la API devuelve `409 CONCURRENT_RESERVATION`.
 
+Además, antes de confirmar una reserva (MED-31), el servidor valida dentro de la misma transacción `SERIALIZABLE` que no exista superposición horaria estricta (`hora_inicio < fin AND hora_fin > inicio`) con otras citas `CONFIRMADA`:
+
+- `409 PATIENT_OVERLAP`: el RUT del paciente (comparado en forma normalizada, sin puntos ni guion) ya tiene otra cita confirmada en esa franja. En `origen: "WEB"` el mensaje omite el nombre del profesional y el horario exacto de la cita previa para no revelar información de citas de terceros; en `PRESENCIAL` y `TELEFONO` (secretaría autenticada) incluye horario y médico en conflicto.
+- `409 BOX_OVERLAP`: otro profesional asignado al mismo `box_atencion` (normalizado sin distinguir mayúsculas ni espacios extra) ya tiene una cita confirmada en esa franja. Se permiten bloques contiguos y box compartido en horarios no superpuestos. Asimismo, `GET /api/disponibilidad` excluye los bloques cuyo box ya se encuentre ocupado por otra cita confirmada en ese rango horario.
+
 ## Verificación de correo, consulta de citas y recuperación asistida (MED-29)
 
 El antiguo endpoint `GET /api/reservas/mis-citas?rut=...` fue eliminado; no existe consulta pública solo por RUT. Todas las operaciones siguientes responden con `Cache-Control: no-store` y `X-Content-Type-Options: nosniff`, mantienen RUT, correo y secretos fuera de las URL y los logs, y aplican normalización compartida de RUT (`XX.XXX.XXX-X`, `K` mayúscula) y correo (minúsculas, conservando puntos y alias `+`).
@@ -77,7 +82,7 @@ El antiguo endpoint `GET /api/reservas/mis-citas?rut=...` fue eliminado; no exis
 
 `POST /api/reservas/:id/gestionar` requiere una sesión de secretaría vigente. Recibe un objeto JSON con `accion` (`CANCELAR` o `MOVER`) y `motivo` obligatorio de hasta 255 caracteres. `MOVER` requiere además `agenda_id` de un bloque distinto y disponible; `CANCELAR` no acepta `agenda_id`.
 
-Solo se pueden gestionar citas activas cuya hora de inicio aún no haya pasado. Cancelar libera el cupo anterior, salvo que un bloqueo de agenda deba conservarlo como bloqueado. Mover reserva el cupo nuevo, libera el anterior y actualiza los recordatorios en una transacción. Un cupo ocupado, bloqueado, vencido o de un médico inactivo produce un conflicto `409` sin modificar la cita.
+Solo se pueden gestionar citas activas cuya hora de inicio aún no haya pasado. Cancelar libera el cupo anterior, salvo que un bloqueo de agenda deba conservarlo como bloqueado. Mover se ejecuta en aislamiento `SERIALIZABLE` con reintento ante conflictos de serialización (`409 CONCURRENT_RESERVATION` si se agotan los intentos o vence el `lock_timeout`), valida que el nuevo bloque no genere cruces de RUT (`409 PATIENT_OVERLAP`) ni de box (`409 BOX_OVERLAP`) excluyendo la propia cita, reserva el cupo nuevo, libera el anterior y actualiza los recordatorios en una transacción. Un cupo ocupado, bloqueado, vencido o de un médico inactivo produce un conflicto `409` sin modificar la cita.
 
 La respuesta exitosa incluye `estado`, `codigo_reserva`, `mensaje` y `correo_aviso`. `correo_aviso.estado: "PENDIENTE"` significa que el aviso quedó en cola; `proveedor_configurado` indica si hay SMTP o SendGrid configurado, pero no acredita envío ni entrega. La cancelación encola un aviso por correo y omite confirmaciones y recordatorios obsoletos. La reprogramación encola un aviso por correo con el horario anterior y el nuevo, y sustituye el enlace de respuesta del paciente.
 
@@ -85,7 +90,7 @@ La respuesta exitosa incluye `estado`, `codigo_reserva`, `mensaje` y `correo_avi
 
 `POST /api/medicos` exige sesión de secretaría (`Authorization: Bearer <token>`) y registra un nuevo profesional médico. Recibe `{ rut, nombre, email, especialidad_id, box_atencion }`. Valida formato y dígito verificador del RUT (Módulo 11), longitud de campos, formato de correo y existencia de la especialidad. Responde `201 CREATED` con `{ "ok": true, "medico": { "id": 1, ... } }`. Si el RUT ya existe, responde `409 DUPLICATE_RUT`.
 
-`PUT /api/medicos/:id` exige sesión de secretaría y permite actualizar los datos de un profesional existente (`rut`, `nombre`, `email`, `especialidad_id`, `box_atencion`). Aplica las mismas validaciones de formato, Módulo 11 y existencia de especialidad. Si el RUT ingresado ya pertenece a otro profesional, responde `409 DUPLICATE_RUT`. Si el profesional no existe, responde `404 DOCTOR_NOT_FOUND`. Responde `200 OK` con `{ "ok": true, "medico": { ... } }`.
+`PUT /api/medicos/:id` exige sesión de secretaría y permite actualizar los datos de un profesional existente (`rut`, `nombre`, `email`, `especialidad_id`, `box_atencion`) en una transacción `SERIALIZABLE` con reintento ante conflictos de serialización. Aplica las mismas validaciones de formato, Módulo 11 y existencia de especialidad. Si el RUT ingresado ya pertenece a otro profesional, responde `409 DUPLICATE_RUT`. Si cambia `box_atencion` y alguna cita futura confirmada del profesional (evaluada en `America/Santiago`) se superpone con una cita confirmada de otro médico en el box destino, responde `409 BOX_CONFLICT` incluyendo `fields.box_atencion`. Si persiste un conflicto concurrente o vence el bloqueo, responde `409 DOCTOR_BUSY`. Si el profesional no existe, responde `404 DOCTOR_NOT_FOUND`. Responde `200 OK` con `{ "ok": true, "medico": { ... } }`.
 
 ## Foto de profesionales (MED-23)
 

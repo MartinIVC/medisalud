@@ -5,7 +5,7 @@ const { validateRut } = require('../utils/rutValidator');
 const { asyncHandler, sendError } = require('../middleware/errors');
 const { MAX_PHOTO_BYTES, imageMime, photoUrl } = require('../services/foto-medico');
 const { positiveInteger } = require('../schemas/inputs');
-const { withTransaction } = require('../db/transaction');
+const { withTransaction, withSerializableRetry } = require('../db/transaction');
 const { HttpError } = require('../middleware/errors');
 const { recordAuditEvent, computeMinimalDiff } = require('../services/auditoria');
 const { assertNoDoctorBoxChangeConflict } = require('../services/conflictos-cita');
@@ -359,8 +359,7 @@ router.put(
 
     const database = req.app.locals.database || pool;
     try {
-      const medico = await withTransaction(database, async (client) => {
-        await client.query("SET LOCAL lock_timeout = '1500ms'");
+      const medico = await withSerializableRetry(database, async (client) => {
         const existing = await client.query(
           `SELECT id, rut, nombre, email, box_atencion, especialidad_id, activo, foto_actualizada_en
            FROM medicos WHERE id = $1 FOR UPDATE`,
@@ -446,6 +445,14 @@ router.put(
           'SPECIALTY_NOT_FOUND',
           'La especialidad seleccionada ya no existe. Recarga el catálogo e inténtalo nuevamente.',
           { especialidad_id: 'Selecciona una especialidad disponible.' },
+        );
+      }
+      if (error.code === '40001' || error.code === '55P03') {
+        return sendError(
+          res,
+          409,
+          'DOCTOR_BUSY',
+          'El profesional o su agenda están siendo actualizados por otra solicitud. Inténtalo nuevamente.',
         );
       }
 

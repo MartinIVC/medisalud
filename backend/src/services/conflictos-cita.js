@@ -9,7 +9,7 @@ function normalizeBoxName(value) {
 
 async function assertNoPatientOverlap(
   client,
-  { pacienteRut, fecha, horaInicio, horaFin, excludeCitaId = null },
+  { pacienteRut, fecha, horaInicio, horaFin, excludeCitaId = null, includeConflictDetails = true },
 ) {
   const conflict = await client.query(
     `SELECT c.id,
@@ -26,11 +26,19 @@ async function assertNoPatientOverlap(
        AND a.fecha = $2::date
        AND a.hora_inicio < $4::time
        AND a.hora_fin > $3::time
+     ORDER BY a.hora_inicio, c.id
      LIMIT 1`,
     [pacienteRut, fecha, horaInicio, horaFin, excludeCitaId],
   );
 
   if (conflict.rowCount) {
+    if (!includeConflictDetails) {
+      throw new HttpError(
+        409,
+        'PATIENT_OVERLAP',
+        'Ya existe una cita confirmada para este RUT en ese horario. Selecciona otro bloque.',
+      );
+    }
     const row = conflict.rows[0];
     const detail =
       row.hora_inicio && row.hora_fin && row.medico_nombre
@@ -62,11 +70,12 @@ async function assertNoBoxOverlap(
      WHERE c.estado = 'CONFIRMADA'
        AND c.medico_id <> $1
        AND ($6::int IS NULL OR c.id <> $6)
-       AND LOWER(REGEXP_REPLACE(BTRIM(m.box_atencion), '\\s+', ' ', 'g')) =
-           LOWER(REGEXP_REPLACE(BTRIM($2), '\\s+', ' ', 'g'))
+       AND LOWER(BTRIM(REGEXP_REPLACE(m.box_atencion, '\\s+', ' ', 'g'))) =
+           LOWER(BTRIM(REGEXP_REPLACE($2, '\\s+', ' ', 'g')))
        AND a.fecha = $3::date
        AND a.hora_inicio < $5::time
        AND a.hora_fin > $4::time
+     ORDER BY a.hora_inicio, c.id
      LIMIT 1`,
     [medicoId, boxAtencion, fecha, horaInicio, horaFin, excludeCitaId],
   );
@@ -80,7 +89,7 @@ async function assertNoBoxOverlap(
     throw new HttpError(
       409,
       'BOX_OVERLAP',
-      `El ${boxAtencion} ya está ocupado por otra atención en ese horario${detail}.`,
+      `El box de atención (${boxAtencion}) ya está ocupado por otra atención en ese horario${detail}.`,
     );
   }
 }
@@ -109,12 +118,12 @@ async function assertNoDoctorBoxChangeConflict(
      WHERE c1.medico_id = $1
        AND c1.estado = 'CONFIRMADA'
        AND ((a1.fecha + a1.hora_inicio) AT TIME ZONE 'America/Santiago') > NOW()
-       AND LOWER(REGEXP_REPLACE(BTRIM(m2.box_atencion), '\\s+', ' ', 'g')) =
-           LOWER(REGEXP_REPLACE(BTRIM($2), '\\s+', ' ', 'g'))
+       AND LOWER(BTRIM(REGEXP_REPLACE(m2.box_atencion, '\\s+', ' ', 'g'))) =
+           LOWER(BTRIM(REGEXP_REPLACE($2, '\\s+', ' ', 'g')))
        AND a2.fecha = a1.fecha
        AND a2.hora_inicio < a1.hora_fin
        AND a2.hora_fin > a1.hora_inicio
-     ORDER BY a1.fecha, a1.hora_inicio
+     ORDER BY a1.fecha, a1.hora_inicio, c1.id
      LIMIT 1`,
     [medicoId, newBoxAtencion],
   );

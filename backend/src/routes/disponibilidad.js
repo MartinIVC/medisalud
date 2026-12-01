@@ -130,6 +130,20 @@ router.get(
       `m.activo = TRUE`,
       `((a.fecha + a.hora_inicio) AT TIME ZONE 'America/Santiago') > NOW()`,
       `NOT EXISTS (SELECT 1 FROM bloqueos_agenda ba WHERE ba.fecha = a.fecha AND (ba.medico_id IS NULL OR ba.medico_id = a.medico_id))`,
+      `NOT EXISTS (
+        SELECT 1
+        FROM citas_medicas c2
+        INNER JOIN agendas a2 ON a2.id = c2.agenda_id
+        INNER JOIN medicos m2 ON m2.id = c2.medico_id
+        WHERE c2.estado = 'CONFIRMADA'
+          AND c2.medico_id <> a.medico_id
+          AND BTRIM(REGEXP_REPLACE(m.box_atencion, '\\s+', ' ', 'g')) <> ''
+          AND LOWER(BTRIM(REGEXP_REPLACE(m2.box_atencion, '\\s+', ' ', 'g'))) =
+              LOWER(BTRIM(REGEXP_REPLACE(m.box_atencion, '\\s+', ' ', 'g')))
+          AND a2.fecha = a.fecha
+          AND a2.hora_inicio < a.hora_fin
+          AND a2.hora_fin > a.hora_inicio
+      )`,
     ];
 
     if (especialidad_id) {

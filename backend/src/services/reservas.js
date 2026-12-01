@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
 const { pool: defaultPool } = require('../db');
-const { withTransaction } = require('../db/transaction');
+const { withSerializableRetry } = require('../db/transaction');
 const { HttpError } = require('../middleware/errors');
 const { enqueueConfirmationEmail } = require('../notifications/queue');
 const { recordAuditEvent } = require('./auditoria');
@@ -22,25 +22,6 @@ function reservationFingerprint(values) {
     values.origen === 'WEB' ? hashSecretToken(values.autorizacionReserva || '') : null,
   ]);
   return crypto.createHash('sha256').update(canonical).digest('hex');
-}
-
-async function withSerializableRetry(database, operation) {
-  for (let attempt = 1; attempt <= SERIALIZATION_MAX_ATTEMPTS; attempt += 1) {
-    try {
-      return await withTransaction(
-        database,
-        async (client) => {
-          await client.query(`SET LOCAL lock_timeout = '${RESERVATION_LOCK_TIMEOUT}'`);
-          return operation(client);
-        },
-        { isolation: 'SERIALIZABLE' },
-      );
-    } catch (error) {
-      if (error.code !== '40001' || attempt === SERIALIZATION_MAX_ATTEMPTS) throw error;
-      const delayMs = Math.min(10 * 2 ** (attempt - 1), 80) + Math.floor(Math.random() * 10);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
 }
 
 async function readIdempotentResponse(database, requestKey, fingerprint) {
@@ -208,6 +189,7 @@ async function createReservation({
         fecha: slot.fecha,
         horaInicio: slot.hora_inicio,
         horaFin: slot.hora_fin,
+        includeConflictDetails: !isWeb,
       });
 
       await assertNoBoxOverlap(client, {
@@ -378,7 +360,10 @@ async function createReservation({
         response,
       };
     };
-    return await withSerializableRetry(database, operation);
+    return await withSerializableRetry(database, operation, {
+      maxAttempts: SERIALIZATION_MAX_ATTEMPTS,
+      lockTimeout: RESERVATION_LOCK_TIMEOUT,
+    });
   } catch (error) {
     if (error.code === '40001')
       throw new HttpError(

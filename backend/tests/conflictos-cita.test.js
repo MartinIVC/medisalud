@@ -9,7 +9,7 @@ const { createApp } = require('../src/app');
 
 const VALID_AUTH_TOKEN = 'A'.repeat(43);
 
-function baseReservationValues() {
+function baseReservationValues(overrides = {}) {
   return {
     agendaId: 12,
     rut: '12.345.678-5',
@@ -19,6 +19,7 @@ function baseReservationValues() {
     origen: 'WEB',
     requestKey: null,
     autorizacionReserva: VALID_AUTH_TOKEN,
+    ...overrides,
   };
 }
 
@@ -83,7 +84,7 @@ function reservationFakePool({ patientConflict = null, boxConflict = null } = {}
   };
 }
 
-test('createReservation rechaza con 409 PATIENT_OVERLAP si el RUT ya tiene una cita en ese horario', async () => {
+test('createReservation WEB rechaza con 409 PATIENT_OVERLAP sin exponer médico ni horario ajeno', async () => {
   const database = reservationFakePool({
     patientConflict: {
       id: 90,
@@ -95,12 +96,46 @@ test('createReservation rechaza con 409 PATIENT_OVERLAP si el RUT ya tiene una c
 
   await assert.rejects(
     () => createReservation({ database, values: baseReservationValues() }),
-    (error) =>
-      error instanceof HttpError && error.status === 409 && error.code === 'PATIENT_OVERLAP',
+    (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'PATIENT_OVERLAP');
+      assert.equal(error.message.includes('Dr. Alejandro Soto Rojas'), false);
+      assert.equal(error.message.includes('09:00'), false);
+      return true;
+    },
   );
   assert.equal(
     database.queries.some(({ sql }) => sql.startsWith('UPDATE agendas')),
     false,
+  );
+  assert.equal(database.queries.at(-1).sql, 'ROLLBACK');
+});
+
+test('createReservation PRESENCIAL rechaza con 409 PATIENT_OVERLAP incluyendo detalle para secretaría', async () => {
+  const database = reservationFakePool({
+    patientConflict: {
+      id: 90,
+      medico_nombre: 'Dr. Alejandro Soto Rojas',
+      hora_inicio: '09:00',
+      hora_fin: '09:30',
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      createReservation({
+        database,
+        values: baseReservationValues({ origen: 'PRESENCIAL', autorizacionReserva: null }),
+        secretary: { id: 1, usuario: 'secretaria.prueba' },
+      }),
+    (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'PATIENT_OVERLAP');
+      assert.match(error.message, /09:00 a 09:30 con Dr\. Alejandro Soto Rojas/);
+      return true;
+    },
   );
   assert.equal(database.queries.at(-1).sql, 'ROLLBACK');
 });
@@ -118,7 +153,13 @@ test('createReservation rechaza con 409 BOX_OVERLAP si otro médico ocupa el mis
 
   await assert.rejects(
     () => createReservation({ database, values: baseReservationValues() }),
-    (error) => error instanceof HttpError && error.status === 409 && error.code === 'BOX_OVERLAP',
+    (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'BOX_OVERLAP');
+      assert.match(error.message, /box de atención \(Box 101\)/i);
+      return true;
+    },
   );
   assert.equal(
     database.queries.some(({ sql }) => sql.startsWith('UPDATE agendas')),
@@ -127,7 +168,7 @@ test('createReservation rechaza con 409 BOX_OVERLAP si otro médico ocupa el mis
   assert.equal(database.queries.at(-1).sql, 'ROLLBACK');
 });
 
-test('manageReservation al mover valida cruces excluyendo la propia cita y rechaza BOX_OVERLAP', async () => {
+test('manageReservation al mover usa SERIALIZABLE, excluye la propia cita y rechaza BOX_OVERLAP', async () => {
   const queries = [];
   const database = {
     async connect() {
@@ -216,8 +257,9 @@ test('manageReservation al mover valida cruces excluyendo la propia cita y recha
     (error) => error instanceof HttpError && error.status === 409 && error.code === 'BOX_OVERLAP',
   );
 
+  assert.equal(queries[0].sql, 'BEGIN ISOLATION LEVEL SERIALIZABLE');
   const patientQuery = queries.find(({ sql }) => sql.includes('REGEXP_REPLACE(c.paciente_rut'));
-  const boxQuery = queries.find(({ sql }) => sql.includes('BTRIM(m.box_atencion)'));
+  const boxQuery = queries.find(({ sql }) => sql.includes('REGEXP_REPLACE(m.box_atencion'));
   assert.equal(patientQuery.values[4], 50);
   assert.equal(boxQuery.values[5], 50);
   assert.equal(
@@ -227,9 +269,42 @@ test('manageReservation al mover valida cruces excluyendo la propia cita y recha
   assert.equal(queries.at(-1).sql, 'ROLLBACK');
 });
 
-test('PUT /api/medicos/:id rechaza con 409 BOX_CONFLICT si cambiar el box choca con citas futuras', async (t) => {
+test('manageReservation traduce 55P03 a 409 CONCURRENT_RESERVATION', async () => {
+  const database = {
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.startsWith('SELECT id, agenda_id, medico_id FROM citas_medicas')) {
+            const err = new Error('lock timeout');
+            err.code = '55P03';
+            throw err;
+          }
+          return { rowCount: 0, rows: [] };
+        },
+        release() {},
+      };
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      manageReservation({
+        database,
+        reservationId: 50,
+        action: 'MOVER',
+        agendaId: 20,
+        motivo: 'Cambio concurrente',
+      }),
+    (error) =>
+      error instanceof HttpError && error.status === 409 && error.code === 'CONCURRENT_RESERVATION',
+  );
+});
+
+test('PUT /api/medicos/:id usa SERIALIZABLE y rechaza con 409 BOX_CONFLICT ante choque futuro', async (t) => {
+  const executedSql = [];
   const database = {
     async query(sql) {
+      executedSql.push(sql);
       if (sql.includes('JOIN secretarias')) {
         return { rowCount: 1, rows: [{ id: 1, usuario: 'secretaria.prueba' }] };
       }
@@ -291,9 +366,49 @@ test('PUT /api/medicos/:id rechaza con 409 BOX_CONFLICT si cambiar el box choca 
   });
 
   assert.equal(response.status, 409);
+  assert.ok(executedSql.includes('BEGIN ISOLATION LEVEL SERIALIZABLE'));
   const data = await response.json();
   assert.ok(data.fields?.box_atencion);
   assert.match(JSON.stringify(data), /BOX_CONFLICT/);
+});
+
+test('PUT /api/medicos/:id traduce 55P03 a 409 DOCTOR_BUSY', async (t) => {
+  const database = {
+    async query(sql) {
+      if (sql.includes('JOIN secretarias')) {
+        return { rowCount: 1, rows: [{ id: 1, usuario: 'secretaria.prueba' }] };
+      }
+      if (sql.includes('FROM medicos WHERE id = $1 FOR UPDATE')) {
+        const err = new Error('lock timeout');
+        err.code = '55P03';
+        throw err;
+      }
+      return { rowCount: 0, rows: [] };
+    },
+  };
+
+  const server = createApp({ database }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/medicos/3`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${'A'.repeat(43)}`,
+    },
+    body: JSON.stringify({
+      rut: '19.000.003-6',
+      nombre: 'Dr. Cristóbal Herrera Díaz',
+      email: 'cherrera@medisalud.cl',
+      especialidad_id: 1,
+      box_atencion: 'Box 101',
+    }),
+  });
+
+  assert.equal(response.status, 409);
+  const data = await response.json();
+  assert.equal(data.code, 'DOCTOR_BUSY');
 });
 
 test('assertNoDoctorBoxChangeConflict no consulta si el box normalizado no cambia', async () => {

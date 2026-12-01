@@ -17,7 +17,8 @@
     "test:secretarias": "node tests/verify-secretarias.js",
     "test:fotos-medicos": "node tests/verify-fotos-medicos.js",
     "test:auditoria": "node tests/verify-auditoria-secretaria.js",
-    "test:med29": "node tests/verify-med29-mis-citas.js"
+    "test:med29": "node tests/verify-med29-mis-citas.js",
+    "test:med31": "node tests/verify-conflictos-cita.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
