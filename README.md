@@ -348,3 +348,7 @@ La prueba de aceptación Sprint 1 lanza 40 consultas de disponibilidad y 40 rese
 La prueba de gestión de citas usa la base descartable y verifica acceso de secretaría, validaciones, rechazo de un cupo bloqueado, cambio de horario, cancelación y actualización de avisos y recordatorios. Limpia las citas y agendas que crea al terminar.
 
 El contrato de errores HTTP y la representación aceptada para RUT están descritos en [API_CONTRACT.md](API_CONTRACT.md).
+
+## Despliegue gratuito para demostración
+
+Para publicar la demo académica en un host gratuito (**Neon** para PostgreSQL 16 + **Render** como servicio web full-stack que compila y sirve el frontend junto a la API), sigue la guía paso a paso en [docs/DESPLIEGUE_DEMO.md](docs/DESPLIEGUE_DEMO.md) junto con el manifiesto [render.yaml](render.yaml).
