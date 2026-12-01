@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: medisalud-demo
+    runtime: node
+    plan: free
+    branch: main
+    healthCheckPath: /api/health
+    buildCommand: npm ci --prefix backend && npm ci --prefix frontend && npm --prefix frontend run build
+    startCommand: npm --prefix backend start
+    envVars:
+      - key: NODE_VERSION
+        value: '22.22.2'
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: America/Santiago
+      - key: DB_SSL
+        value: 'true'
+      - key: DB_POOL_MAX
+        value: '10'
+      - key: TRUST_PROXY
+        value: '1'
+      - key: VERIFICATION_MAX_SENDS_PER_IP
+        value: '100'
+      - key: VERIFICATION_HMAC_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: PUBLIC_WEB_URL
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: '587'
+      - key: SMTP_SECURE
+        value: 'false'
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false

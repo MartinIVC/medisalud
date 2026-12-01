@@ -1,5 +1,14 @@
 const express = require('express');
 const { pool } = require('../db');
+const { requireSecretary } = require('../middleware/auth');
+const { asyncHandler, sendError } = require('../middleware/errors');
+const {
+  isValidDate,
+  positiveInteger,
+  parseAgendaConfiguration,
+  parseAgendaBlockAction,
+} = require('../schemas/inputs');
+const { configureAgenda, blockAgenda, unblockAgenda } = require('../services/agenda');
 
 const router = express.Router();
 
@@ -8,9 +17,20 @@ const router = express.Router();
  * Consulta administrativa para secretarias (MED-10): muestra TODOS los bloques
  * (DISPONIBLE, RESERVADO y BLOQUEADO) para un médico y fecha.
  */
-router.get('/agendas', async (req, res) => {
-  try {
+router.get(
+  '/agendas',
+  requireSecretary,
+  asyncHandler(async (req, res) => {
     const { medico_id, fecha } = req.query;
+    const fields = {};
+    if (medico_id !== undefined && !/^\d+$/.test(medico_id))
+      fields.medico_id = 'Indica un médico válido.';
+    if (medico_id !== undefined && !positiveInteger(Number(medico_id)))
+      fields.medico_id = 'Indica un médico válido.';
+    if (fecha !== undefined && !isValidDate(fecha))
+      fields.fecha = 'Indica una fecha real con formato AAAA-MM-DD.';
+    if (Object.keys(fields).length)
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Revisa los filtros de agenda.', fields);
     const params = [];
     const conditions = [];
 
@@ -40,9 +60,14 @@ router.get('/agendas', async (req, res) => {
         a.duracion_min,
         a.estado,
         a.motivo_bloqueo,
+        ((a.fecha + a.hora_inicio) AT TIME ZONE 'America/Santiago') > NOW() AS futuro,
+        c.id AS cita_id,
         c.codigo_reserva,
         c.paciente_rut,
-        c.paciente_nombre
+        c.paciente_nombre,
+        c.paciente_email,
+        c.paciente_telefono,
+        c.asistencia_estado
       FROM agendas a
       INNER JOIN medicos m ON m.id = a.medico_id
       INNER JOIN especialidades e ON e.id = m.especialidad_id
@@ -51,7 +76,7 @@ router.get('/agendas', async (req, res) => {
       ORDER BY a.fecha ASC, a.hora_inicio ASC, m.id ASC
       LIMIT 300
       `,
-      params
+      params,
     );
 
     res.json({
@@ -60,199 +85,146 @@ router.get('/agendas', async (req, res) => {
       total: result.rows.length,
       bloques: result.rows,
     });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
-  }
-});
+  }),
+);
 
 /**
  * POST /api/agendas/configurar
  * MED-10 (RF-03 / HU02 - CA-01): Parametrizar bloques horarios de 15, 20 o 30 minutos
- * para uno de los 15 médicos especialistas en una fecha o rango de fechas.
+ * para un médico activo registrado en el sistema.
  */
-router.post('/agendas/configurar', async (req, res) => {
-  const {
-    medico_id,
-    fecha,
-    hora_inicio = '09:00',
-    hora_fin = '13:00',
-    duracion_min = 30,
-  } = req.body;
-
-  const duracion = Number(duracion_min);
-  if (!medico_id || !fecha) {
-    return res.status(400).json({
-      ok: false,
-      error: 'Debe indicar medico_id y fecha para parametrizar la agenda.',
+router.post(
+  '/agendas/configurar',
+  requireSecretary,
+  asyncHandler(async (req, res) => {
+    const parsed = parseAgendaConfiguration(req.body);
+    if (Object.keys(parsed.errors).length) {
+      return sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'Revisa los datos de configuración de agenda.',
+        parsed.errors,
+      );
+    }
+    const { duracion } = parsed.value;
+    const database = req.app.locals.database || pool;
+    const result = await configureAgenda(database, {
+      ...parsed.value,
+      secretary: req.secretary,
     });
-  }
-
-  if (![15, 20, 30].includes(duracion)) {
-    return res.status(400).json({
-      ok: false,
-      error: 'Según RF-03 (MED-10), la duración del bloque debe ser estrictamente 15, 20 o 30 minutos.',
-    });
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-
-    // Eliminar bloques DISPONIBLES previos en ese rango que no tengan citas reservadas para regenerar con la nueva duración
-    await client.query(
-      `
-      DELETE FROM agendas
-      WHERE medico_id = $1
-        AND fecha = $2::DATE
-        AND hora_inicio >= $3::TIME
-        AND hora_inicio < $4::TIME
-        AND estado = 'DISPONIBLE'
-      `,
-      [Number(medico_id), fecha, hora_inicio, hora_fin]
-    );
-
-    const insertResult = await client.query(
-      `
-      WITH RECURSIVE intervalos AS (
-        SELECT $3::TIME AS h_ini, ($3::TIME + make_interval(mins => $5::INT))::TIME AS h_fin
-        UNION ALL
-        SELECT h_fin, (h_fin + make_interval(mins => $5::INT))::TIME
-        FROM intervalos
-        WHERE (h_fin + make_interval(mins => $5::INT))::TIME <= $4::TIME
-      )
-      INSERT INTO agendas (medico_id, fecha, hora_inicio, hora_fin, duracion_min, estado)
-      SELECT $1::INT, $2::DATE, h_ini, h_fin, $5::INT, 'DISPONIBLE'
-      FROM intervalos
-      WHERE h_ini < $4::TIME
-      ON CONFLICT (medico_id, fecha, hora_inicio) DO NOTHING
-      RETURNING id, TO_CHAR(hora_inicio, 'HH24:MI') AS hora_inicio, TO_CHAR(hora_fin, 'HH24:MI') AS hora_fin, duracion_min, estado
-      `,
-      [Number(medico_id), fecha, hora_inicio, hora_fin, duracion]
-    );
-
-    await client.query('COMMIT');
-
-    res.status(201).json({
+    return res.status(201).json({
       ok: true,
       jira: 'MED-10',
       criterio: 'CA-01 Parametrización de bloques (15, 20 o 30 min)',
-      mensaje: `Se generaron ${insertResult.rowCount} bloques de ${duracion} minutos exitosamente.`,
-      bloques_creados: insertResult.rows,
+      mensaje: `Se generaron ${result.blocks.length} bloques de ${duracion} minutos exitosamente. Se conservaron ${result.historyCount} bloques con historial de citas.`,
+      bloques_creados: result.blocks,
+      bloques_con_historial_conservados: result.historyCount,
+      bloques_reemplazados: result.deletedCount,
     });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    res.status(500).json({ ok: false, error: err.message });
-  } finally {
-    client.release();
-  }
-});
+  }),
+);
 
 /**
  * POST /api/agendas/bloquear
  * MED-10 (RF-03 / HU02 - CA-02): Bloquear días festivos, licencias médicas o bloques específicos
  */
-router.post('/agendas/bloquear', async (req, res) => {
-  const {
-    medico_id,
-    fecha,
-    agenda_id,
-    es_feriado_global = false,
-    motivo = 'Licencia médica / Día festivo (MED-10)',
-  } = req.body;
-
-  try {
-    let result;
-
-    if (agenda_id) {
-      result = await pool.query(
-        `
-        UPDATE agendas
-        SET estado = 'BLOQUEADO', motivo_bloqueo = $2, updated_at = CURRENT_TIMESTAMP
-        WHERE id = $1 AND estado = 'DISPONIBLE'
-        RETURNING id
-        `,
-        [Number(agenda_id), motivo]
+router.post(
+  '/agendas/bloquear',
+  requireSecretary,
+  asyncHandler(async (req, res) => {
+    const parsed = parseAgendaBlockAction(req.body);
+    const {
+      medico_id,
+      fecha,
+      agenda_id,
+      es_feriado_global = false,
+      motivo = 'Licencia médica / Día festivo (MED-10)',
+    } = parsed.value;
+    const fields = parsed.errors;
+    const bodyIsValid = Object.keys(fields).length === 0;
+    const hasAgenda = parsed.value.agenda_id !== undefined;
+    const hasGlobalDate =
+      parsed.value.es_feriado_global === true && parsed.value.fecha !== undefined;
+    const hasDoctorDate =
+      parsed.value.es_feriado_global !== true &&
+      parsed.value.medico_id !== undefined &&
+      parsed.value.fecha !== undefined;
+    if (
+      !bodyIsValid ||
+      [hasAgenda, hasGlobalDate, hasDoctorDate].filter(Boolean).length !== 1 ||
+      (parsed.value.es_feriado_global !== undefined &&
+        typeof parsed.value.es_feriado_global !== 'boolean')
+    ) {
+      return sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'Indica un bloque, un médico y fecha, o un feriado global y fecha.',
+        fields,
       );
-    } else if (es_feriado_global && fecha) {
-      result = await pool.query(
-        `
-        UPDATE agendas
-        SET estado = 'BLOQUEADO', motivo_bloqueo = $2, updated_at = CURRENT_TIMESTAMP
-        WHERE fecha = $1::DATE AND estado = 'DISPONIBLE'
-        RETURNING id
-        `,
-        [fecha, motivo]
-      );
-    } else if (medico_id && fecha) {
-      result = await pool.query(
-        `
-        UPDATE agendas
-        SET estado = 'BLOQUEADO', motivo_bloqueo = $3, updated_at = CURRENT_TIMESTAMP
-        WHERE medico_id = $1 AND fecha = $2::DATE AND estado = 'DISPONIBLE'
-        RETURNING id
-        `,
-        [Number(medico_id), fecha, motivo]
-      );
-    } else {
-      return res.status(400).json({
-        ok: false,
-        error: 'Debe especificar agenda_id, o (medico_id + fecha), o (es_feriado_global + fecha).',
-      });
     }
-
-    res.json({
+    const database = req.app.locals.database || pool;
+    const result = await blockAgenda(database, {
+      agendaId: agenda_id,
+      medicoId: medico_id,
+      fecha,
+      global: es_feriado_global,
+      motivo: motivo.trim(),
+      secretary: req.secretary,
+    });
+    return res.json({
       ok: true,
       jira: 'MED-10',
       criterio: 'CA-02 Bloqueo de feriados/licencias',
-      bloques_afectados: result.rowCount,
-      mensaje: `Se bloquearon ${result.rowCount} bloques horarios (${motivo}). Ya no aparecerán disponibles en el Portal Web.`,
+      bloques_afectados: result.affected,
+      mensaje: `Se bloquearon ${result.affected} bloques horarios (${motivo.trim()}). Ya no aparecerán disponibles en el Portal Web.`,
     });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
-  }
-});
+  }),
+);
 
 /**
  * POST /api/agendas/desbloquear
  * Permite a la secretaria rehabilitar un bloque bloqueado a estado DISPONIBLE
  */
-router.post('/agendas/desbloquear', async (req, res) => {
-  const { agenda_id, medico_id, fecha } = req.body;
-  try {
-    let result;
-    if (agenda_id) {
-      result = await pool.query(
-        `
-        UPDATE agendas
-        SET estado = 'DISPONIBLE', motivo_bloqueo = NULL, updated_at = CURRENT_TIMESTAMP
-        WHERE id = $1 AND estado = 'BLOQUEADO'
-        RETURNING id
-        `,
-        [Number(agenda_id)]
+router.post(
+  '/agendas/desbloquear',
+  requireSecretary,
+  asyncHandler(async (req, res) => {
+    const parsed = parseAgendaBlockAction(req.body);
+    const { agenda_id, medico_id, fecha, es_feriado_global } = parsed.value;
+    const hasAgenda = agenda_id !== undefined;
+    const hasGlobalDate = es_feriado_global === true && fecha !== undefined;
+    const hasDoctorDate =
+      es_feriado_global !== true && medico_id !== undefined && fecha !== undefined;
+    if (
+      Object.keys(parsed.errors).length ||
+      [hasAgenda, hasGlobalDate, hasDoctorDate].filter(Boolean).length !== 1 ||
+      (es_feriado_global !== undefined && typeof es_feriado_global !== 'boolean')
+    ) {
+      return sendError(
+        res,
+        400,
+        'VALIDATION_ERROR',
+        'Indica un bloque o un médico y fecha válidos.',
+        parsed.errors,
       );
-    } else if (medico_id && fecha) {
-      result = await pool.query(
-        `
-        UPDATE agendas
-        SET estado = 'DISPONIBLE', motivo_bloqueo = NULL, updated_at = CURRENT_TIMESTAMP
-        WHERE medico_id = $1 AND fecha = $2::DATE AND estado = 'BLOQUEADO'
-        RETURNING id
-        `,
-        [Number(medico_id), fecha]
-      );
-    } else {
-      return res.status(400).json({ ok: false, error: 'Indique agenda_id o (medico_id + fecha).' });
     }
-
-    res.json({
+    const database = req.app.locals.database || pool;
+    const result = await unblockAgenda(database, {
+      agendaId: agenda_id,
+      medicoId: medico_id,
+      fecha,
+      global: es_feriado_global,
+      secretary: req.secretary,
+    });
+    return res.json({
       ok: true,
       jira: 'MED-10',
-      bloques_habilitados: result.rowCount,
-      mensaje: `${result.rowCount} bloque(s) rehabilitados como DISPONIBLE.`,
+      bloques_habilitados: result.affected,
+      mensaje: `${result.affected} bloque(s) habilitados después de reevaluar los bloqueos de fecha.`,
     });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
-  }
-});
+  }),
+);
 
 module.exports = router;
