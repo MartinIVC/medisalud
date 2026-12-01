@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { withTransaction } = require('../src/db/transaction');
+const { withTransaction, withSerializableRetry } = require('../src/db/transaction');
 
 function fakePool({ failRollback = false } = {}) {
   const events = [];
@@ -49,4 +49,65 @@ test('withTransaction rechaza niveles de aislamiento no permitidos', async () =>
     TypeError,
   );
   assert.deepEqual(pool.events, []);
+});
+
+test('withSerializableRetry reintenta ante 40001 y confirma en el intento exitoso', async () => {
+  const pool = fakePool();
+  let attempts = 0;
+  const result = await withSerializableRetry(
+    pool,
+    async () => {
+      attempts += 1;
+      if (attempts < 3) {
+        const err = new Error('serialization failure');
+        err.code = '40001';
+        throw err;
+      }
+      return 'ok';
+    },
+    { maxAttempts: 5, delayFn: () => Promise.resolve() },
+  );
+  assert.equal(result, 'ok');
+  assert.equal(attempts, 3);
+  assert.equal(pool.events.filter((sql) => sql === 'BEGIN ISOLATION LEVEL SERIALIZABLE').length, 3);
+  assert.equal(pool.events.filter((sql) => sql === "SET LOCAL lock_timeout = '1500ms'").length, 3);
+  assert.equal(pool.events.filter((sql) => sql === 'ROLLBACK').length, 2);
+  assert.equal(pool.events.filter((sql) => sql === 'COMMIT').length, 1);
+});
+
+test('withSerializableRetry propaga 40001 al agotar intentos y no reintenta otros errores', async () => {
+  const pool = fakePool();
+  let serializationAttempts = 0;
+  await assert.rejects(
+    () =>
+      withSerializableRetry(
+        pool,
+        async () => {
+          serializationAttempts += 1;
+          const err = new Error('serialization failure');
+          err.code = '40001';
+          throw err;
+        },
+        { maxAttempts: 2, delayFn: () => Promise.resolve() },
+      ),
+    (error) => error.code === '40001',
+  );
+  assert.equal(serializationAttempts, 2);
+
+  let otherAttempts = 0;
+  await assert.rejects(
+    () =>
+      withSerializableRetry(
+        pool,
+        async () => {
+          otherAttempts += 1;
+          const err = new Error('lock timeout');
+          err.code = '55P03';
+          throw err;
+        },
+        { maxAttempts: 5, delayFn: () => Promise.resolve() },
+      ),
+    (error) => error.code === '55P03',
+  );
+  assert.equal(otherAttempts, 1);
 });

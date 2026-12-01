@@ -561,6 +561,38 @@ test('patient UI permits retrying transient conflicts and requires another time 
     true,
   );
   assert.ok(screen.getByRole('button', { name: 'Elegir otra hora', exact: true }));
+
+  for (const [code, mensaje] of [
+    [
+      'PATIENT_OVERLAP',
+      'Ya existe una cita confirmada para este RUT en ese horario. Selecciona otro bloque.',
+    ],
+    [
+      'BOX_OVERLAP',
+      'El box de atención (Box 101) ya está ocupado por otra atención en ese horario.',
+    ],
+  ]) {
+    screen.rerender(
+      React.createElement(PatientPortal, {
+        state: {
+          ...state,
+          reservaResult: {
+            type: 'error',
+            status: 409,
+            data: { code, mensaje },
+          },
+        },
+        actions,
+      }),
+    );
+    assert.ok(screen.getByText(mensaje));
+    assert.equal(
+      screen.getByRole('button', { name: 'Confirmar reserva', exact: true }).disabled,
+      true,
+    );
+    assert.equal(screen.queryByRole('button', { name: 'Reintentar reserva', exact: true }), null);
+    assert.ok(screen.getByRole('button', { name: 'Elegir otra hora', exact: true }));
+  }
 });
 
 for (const outcome of ['success', 'error']) {

@@ -175,7 +175,7 @@ export default function PatientPortal({ state, actions }) {
   const successful = reservaResult?.type === 'success';
   const needsAnotherSlot =
     reservaResult?.status === 409 &&
-    ['SLOT_TAKEN', 'SLOT_NOT_BOOKABLE', 'SLOT_OVERLAP'].includes(
+    ['SLOT_TAKEN', 'SLOT_NOT_BOOKABLE', 'SLOT_OVERLAP', 'PATIENT_OVERLAP', 'BOX_OVERLAP'].includes(
       reservaResult.data.code || reservaResult.data.codigo_error,
     );
   const retryableConflict = reservaResult?.status === 409 && !needsAnotherSlot;
