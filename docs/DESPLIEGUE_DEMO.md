@@ -56,7 +56,7 @@ Puedes desplegar usando el archivo [`render.yaml`](../render.yaml) incluido (**N
 - **Branch:** `main`
 - **Build Command:**
   ```bash
-  npm ci --prefix backend && npm ci --prefix frontend && npm --prefix frontend run build
+  npm ci --prefix backend --omit=dev && npm ci --prefix frontend --include=dev && npm --prefix frontend run build
   ```
 - **Start Command:**
   ```bash
