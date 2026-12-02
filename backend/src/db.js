@@ -44,10 +44,16 @@ function buildPoolConfig(env = process.env) {
       .trim()
       .toLowerCase() === 'production';
   const defaultMax = isProd ? 10 : 60;
+  const defaultConnectionTimeoutMs = isProd ? 15000 : 5000;
   const base = {
     max: parsePositiveInt(env.DB_POOL_MAX, defaultMax), // 60 en local/test (MED-16); 10 por defecto en producción gratuita
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: parsePositiveInt(env.DB_CONNECTION_TIMEOUT_MS, 5000),
+    connectionTimeoutMillis: parsePositiveInt(
+      env.DB_CONNECTION_TIMEOUT_MS,
+      defaultConnectionTimeoutMs,
+    ),
+    keepAlive: true,
+    keepAliveInitialDelayMillis: parsePositiveInt(env.DB_KEEPALIVE_INITIAL_DELAY_MS, 10000),
   };
 
   const useSsl = shouldUseSsl(env);
@@ -78,5 +84,9 @@ function buildPoolConfig(env = process.env) {
 }
 
 const pool = new Pool(buildPoolConfig());
+
+pool.on('error', (error) => {
+  console.error('[DB] Error en conexión inactiva del pool:', error?.message || error);
+});
 
 module.exports = { pool, buildPoolConfig, shouldUseSsl, stripSslModeParam };

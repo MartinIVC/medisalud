@@ -159,6 +159,9 @@ function createNotificationWorker({
           if (result?.status !== 'ACEPTADO')
             throw new Error('El proveedor devolvió un estado de aceptación desconocido.');
         } catch (error) {
+          console.error(
+            `[Notificaciones] Error al enviar notificación (id=${notification.id}, tipo=${notification.tipo}, canal=${notification.canal}): ${error?.message || 'Error de proveedor'}`,
+          );
           await markFailed(database, notification, error);
           return;
         }
