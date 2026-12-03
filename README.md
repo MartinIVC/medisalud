@@ -15,13 +15,13 @@ Aplicación web académica que reúne la consulta de disponibilidad horaria, la 
 
 ## Vista previa
 
-Capturas de referencia tomadas el 5 de noviembre de 2026 en un entorno local aislado con datos ficticios. Muestran el flujo base de consulta de horarios, comprobante de reserva y gestión desde secretaría *(son previas a la incorporación de la verificación OTP, el filtro por jornada y la pestaña de auditoría)*.
+Capturas de referencia con datos ficticios que muestran el flujo de consulta de horarios, comprobante de reserva y gestión desde secretaría. La captura del portal del paciente corresponde a la versión actual (3 de diciembre de 2026); las capturas del comprobante y secretaría son referencias del 5 de noviembre de 2026 *(previas a la incorporación de la verificación OTP y la pestaña de auditoría)*.
 
 ### 1. Elegir profesional y horario
 
-El portal del paciente permite consultar la disponibilidad por especialidad, profesional y fecha antes de iniciar la reserva.
+El portal del paciente permite consultar la disponibilidad por especialidad, profesional, fecha y jornada, mostrando los horarios de mañana y tarde unificados por profesional antes de iniciar la reserva.
 
-![Portal del paciente con selección de profesional, fecha y horarios disponibles](docs/images/portal-paciente.jpg)
+![Portal del paciente con filtro por jornada, foto del profesional y horarios de mañana y tarde unificados en una sola tarjeta](docs/images/portal-paciente.jpg)
 
 ### 2. Obtener el comprobante
 
