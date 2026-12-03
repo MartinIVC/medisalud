@@ -1,23 +1,25 @@
 # Medisalud — Gestión de citas médicas
 
-Aplicación web académica que reúne la reserva de horas médicas y la gestión de agendas en dos portales: pacientes y secretaría. Desarrollada con React, Node.js/Express y PostgreSQL, permite explorar disponibilidad, reservar citas y administrar cambios de horario desde una misma interfaz.
+Aplicación web académica que reúne la consulta de disponibilidad horaria, la reserva de citas médicas y la gestión administrativa de agendas en dos portales: pacientes y secretaría. Desarrollada con React, Node.js/Express y PostgreSQL, previene sobreventas y cruces horarios mediante transacciones `SERIALIZABLE` e integra verificación de correo con códigos de un solo uso y notificaciones en cola.
 
-> **Rama `develop`: versión funcional en desarrollo.** Es la versión recomendada para explorar el avance actual del proyecto; todavía no es una entrega final ni una instalación clínica en producción. Usa únicamente datos ficticios.
+> **Rama `main`: versión integrada y desplegable de demostración académica.** No está conectada a una clínica real ni debe utilizarse con RUTs, correos ni información clínica auténtica. Utiliza únicamente datos ficticios.
+>
+> **Demo académica en línea:** [https://medisalud-demo.onrender.com](https://medisalud-demo.onrender.com) *(alojada en plan gratuito de Render; si lleva más de 15 minutos inactiva, el primer acceso puede demorar entre 30 y 50 segundos en despertar).*
 
 ## Estado de las ramas
 
 | Rama | Alcance |
 | --- | --- |
-| [`develop`](https://github.com/MartinIVC/medisalud/tree/develop) | Desarrollo actual: portales de paciente y secretaría, gestión de citas y médicos, fotos y notificaciones en cola. |
-| [`main`](https://github.com/MartinIVC/medisalud/tree/main) | Implementación inicial del núcleo de agendamiento. No incluye las ampliaciones actuales de esta rama. |
+| [`main`](https://github.com/MartinIVC/medisalud/tree/main) | Versión integrada y lista para demostración: portales de paciente y secretaría, verificación OTP por correo y «Consultar mis citas» (MED-29/MED-30), filtro por jornada (MED-28), validación de cruces por box y RUT (MED-31), gestión y desvinculación de profesionales con foto (MED-19/MED-23/MED-24), cuentas individuales y bitácora de auditoría inmutable (MED-25/MED-27), y soporte de despliegue gratuito full-stack. |
+| [`develop`](https://github.com/MartinIVC/medisalud/tree/develop) | Rama de integración continua para nuevas funcionalidades y correcciones antes de pasar a `main`. |
 
 ## Vista previa
 
-Capturas de la versión funcional en desarrollo, tomadas el 5 de noviembre de 2026 en un entorno local aislado con datos ficticios. Muestran la consulta de horarios, una reserva completada y su gestión desde secretaría. El envío real de notificaciones no está habilitado en esta demo.
+Capturas de referencia tomadas el 5 de noviembre de 2026 en un entorno local aislado con datos ficticios. Muestran el flujo base de consulta de horarios, comprobante de reserva y gestión desde secretaría *(son previas a la incorporación de la verificación OTP, el filtro por jornada y la pestaña de auditoría)*.
 
 ### 1. Elegir profesional y horario
 
-El portal del paciente permite consultar la disponibilidad por profesional y fecha antes de iniciar la reserva.
+El portal del paciente permite consultar la disponibilidad por especialidad, profesional y fecha antes de iniciar la reserva.
 
 ![Portal del paciente con selección de profesional, fecha y horarios disponibles](docs/images/portal-paciente.jpg)
 
@@ -37,65 +39,71 @@ La misma reserva aparece en la agenda, con acciones para cambiarla o cancelarla.
 
 ### Portal de pacientes
 
-- Consulta de disponibilidad por especialidad, profesional y fecha.
-- Reserva con validación de RUT chileno y comprobante con código de reserva.
-- Catálogo de profesionales con fotografías e imagen alternativa.
-- Confirmación de asistencia o cancelación mediante un enlace con token.
+- Consulta de disponibilidad por especialidad, profesional, fecha y jornada (mañana o tarde), con limpieza rápida de filtros (MED-28) y exclusión automática de horarios cuyo box ya esté ocupado (MED-31).
+- Verificación obligatoria del correo electrónico con código OTP de 6 dígitos (HMAC-SHA256, vigencia de 10 minutos, un solo uso y cuotas persistentes) antes de confirmar reservas web (MED-29 y MED-30).
+- Reserva con validación canónica de RUT chileno (Módulo 11), comprobante con código de reserva y prevención de cruces horarios por box (`BOX_OVERLAP`) y por RUT del paciente (`PATIENT_OVERLAP`, omitiendo detalles de citas previas en el canal público web) (MED-31).
+- Consulta de historial en **«Consultar mis citas»** por RUT y correo verificado mediante código OTP, con respuesta inicial `202` indistinguible (MED-29).
+- Confirmación de asistencia o cancelación directa mediante enlace firmado con token (`/?cita_token=...`).
+- Catálogo de profesionales con fotografías persistentes, vista ampliada e imagen alternativa.
 
 ### Panel de secretaría
 
-- Acceso individual para secretaría, con sesiones revocables de ocho horas.
-- Configuración de agendas en bloques de 15, 20 o 30 minutos y bloqueo de horarios.
-- Registro de citas presenciales o telefónicas.
-- Cancelación y reprogramación de citas futuras con motivo, actualización de cupos y avisos en cola.
-- Registro de médicos con validación de RUT y prevención de duplicados.
-- Carga y reemplazo de fotografías PNG/JPEG, persistidas en PostgreSQL.
+- Acceso individual para secretaría con sesiones revocables de ocho horas y administración exclusiva por CLI (MED-25 y MED-26).
+- Configuración de agendas en bloques de 15, 20 o 30 minutos (conservando bloques reservados o con historial de citas) y bloqueo/desbloqueo por bloque, médico o feriado global (MED-10).
+- Registro de citas presenciales o telefónicas con validación de cruces de horario por box y paciente.
+- Cancelación y reprogramación atómica de citas futuras con motivo, liberación o reasignación de cupos y avisos en cola (MED-20).
+- Registro y edición de profesionales con RUT normalizado único, validación de colisión de box ante citas futuras (`BOX_CONFLICT`), filtro por especialidad, carga/reemplazo de fotografías PNG/JPEG en PostgreSQL y desvinculación/revinculación protegida conservando agendas e historial (MED-19, MED-23, MED-24 y MED-31).
+- **Recuperación asistida de citas** para vincular citas previas a un correo verificado del paciente mediante código OTP (MED-29 y MED-30).
+- **Bitácora de auditoría inmutable** de acciones administrativas por cuenta de secretaría, consultable con filtros y libre de PII o credenciales (MED-27).
 
-### Reservas y notificaciones
+### Reservas, concurrencia y notificaciones
 
-- Transacciones con aislamiento `SERIALIZABLE`, bloqueos y reintentos para gestionar reservas concurrentes.
-- Idempotencia para evitar duplicar una reserva al repetir una solicitud con la misma clave.
-- Cola persistente y worker para confirmaciones, avisos y recordatorios por email y WhatsApp.
-- Integraciones con SendGrid/SMTP y Twilio, que requieren configuración externa para enviar mensajes reales.
+- Transacciones `SERIALIZABLE` con bloqueo jerárquico (`medicos` → `agendas`), `lock_timeout` de 1,5 s y reintentos con backoff ante errores de serialización (`40001`), evitando sobreventa y solapamientos concurrentes.
+- Idempotencia en `POST /api/reservas` mediante la cabecera `Idempotency-Key` (reutiliza el comprobante ante payload idéntico y responde `409 IDEMPOTENCY_CONFLICT` si el payload cambia).
+- Zona horaria `America/Santiago` aplicada de forma consistente en horarios futuros, semillas, expiración de códigos y bloqueos.
+- Cola persistente con `claim_token` y `lease_until` para confirmaciones, avisos y recordatorios, más un worker dedicado para códigos OTP (`verification-worker.js`).
+- Integraciones de correo vía **SendGrid (API HTTPS)** y **SMTP (Nodemailer / Mailpit local)**, y de WhatsApp vía **Twilio**.
 
-Una notificación encolada o aceptada por un proveedor **no equivale a una entrega confirmada**. El calendario de secretaría se actualiza por consultas periódicas cada dos segundos.
+Una notificación encolada o marcada como `ACEPTADO` por un proveedor **no equivale a una entrega confirmada** al destinatario. El calendario de secretaría se actualiza mediante consultas periódicas cada dos segundos.
 
-## En desarrollo y limitaciones
+## Limitaciones y alcance académico
 
-- Auditoría general de acciones por cuenta: pendiente de implementación (MED-27). MED-24 registra la última desvinculación con responsable, fecha y motivo; secretaría puede filtrar profesionales por especialidad y revincularlos sin perder agendas ni citas.
-- Validación de entrega real de notificaciones, callbacks de entrega y configuración de dominio SPF/DKIM/DMARC: pendientes.
-- La existencia de pruebas automatizadas no implica que todas las historias hayan completado su aceptación funcional.
-- Los 15 médicos iniciales son datos semilla de demostración, no un límite del sistema.
-- El proyecto no está conectado a una clínica real. Los tiempos de respuesta se evalúan en pruebas; no son una garantía de rendimiento en producción.
+- El proyecto es una demostración académica con datos ficticios y no está conectado a una clínica real.
+- La validación de entrega real mediante webhooks/callbacks de proveedores y la configuración de dominio propio con SPF/DKIM/DMARC (MED-18) quedan fuera del alcance del entorno académico.
+- Los 15 médicos iniciales y los bloques generados por `02_seed.sql` (ventana de 7 días desde la carga) son datos semilla de demostración, no un límite del sistema.
+- En el plan gratuito de Render, los puertos SMTP salientes (`25`, `465` y `587`) están bloqueados; para enviar correos reales desde Render Free se debe utilizar **SendGrid por API HTTPS** (`SENDGRID_API_KEY` y `SENDGRID_FROM`).
+- Los tiempos de respuesta se evalúan en pruebas automatizadas locales y de CI; no constituyen un SLA de producción.
 
 ## Tecnologías y estructura
 
 | Capa | Tecnologías |
 | --- | --- |
-| Interfaz | React 18, Vite 6, Tailwind CSS 3 |
-| API | Node.js, Express 4 |
-| Persistencia | PostgreSQL 16 |
-| Notificaciones | Nodemailer, SendGrid/SMTP y Twilio |
-| Desarrollo y pruebas | Docker Compose v2, Node.js Test Runner, Testing Library, ESLint y Prettier |
+| Interfaz | React 18, Vite 6, Tailwind CSS 3, Lucide React, Motion |
+| API | Node.js `>=22.22.2 <27`, Express 4 |
+| Persistencia | PostgreSQL 16 (`pg`) |
+| Notificaciones | SendGrid Web API, Nodemailer (SMTP / Mailpit) y Twilio |
+| Desarrollo y pruebas | Docker Compose v2, Mailpit, Node.js Test Runner, Testing Library, ESLint y Prettier |
 
-- [`frontend/src/features/`](frontend/src/features/): flujos de pacientes, secretaría y respuesta a citas.
-- [`backend/src/services/`](backend/src/services/): lógica de agendas, reservas y gestión de citas.
-- [`backend/src/notifications/`](backend/src/notifications/): cola y despacho de notificaciones.
-- [`database/`](database/): esquema, datos de demostración y migraciones.
-- [Contrato de la API](API_CONTRACT.md), [manual de secretaría](docs/manual-secretaria.md) y [protocolo de marcha blanca simulada](docs/protocolo-marcha-blanca.md).
+- [`frontend/src/features/`](frontend/src/features/): portada, portal de pacientes, «Consultar mis citas», panel de secretaría, profesionales, recuperación asistida, auditoría y respuesta a citas.
+- [`backend/src/services/`](backend/src/services/): agendas, reservas, conflictos de box/RUT, gestión de citas, verificación OTP, cuentas de secretaría y auditoría.
+- [`backend/src/notifications/`](backend/src/notifications/): cola de notificaciones, worker de códigos OTP y proveedores de email/WhatsApp.
+- [`backend/src/cli/`](backend/src/cli/): administración de cuentas de secretaría (`secretarias.js`) e inicialización idempotente de base de datos (`init-db.js`).
+- [`database/`](database/): esquema inicial (`01_init.sql`), datos de demostración (`02_seed.sql`) y migraciones ordenadas (`migrations/`).
+- [`shared/rut-cases.json`](shared/rut-cases.json): batería canónica de validación de RUT compartida entre backend y frontend.
+- Documentación de apoyo: [Contrato de la API](API_CONTRACT.md), [guía de despliegue gratuito](docs/DESPLIEGUE_DEMO.md), [manual de secretaría](docs/manual-secretaria.md), [protocolo de marcha blanca simulada](docs/protocolo-marcha-blanca.md) y [registros de decisiones (ADRs)](docs/adr/).
 
 ## Obtener esta versión
 
 ```bash
-git clone --branch develop --single-branch https://github.com/MartinIVC/medisalud.git medisalud-develop
-cd medisalud-develop
+git clone https://github.com/MartinIVC/medisalud.git
+cd medisalud
 ```
 
-Los comandos siguientes se ejecutan desde esa carpeta. Si ya utilizas `main`, detén sus contenedores antes de iniciar esta versión: ambas ramas usan los mismos nombres de contenedor y puertos. Para conservar una base anterior, revisa la sección de migraciones antes de reutilizarla.
+Si ya tenías contenedores activos de otra rama (`develop` u otra copia local), deténlos antes de iniciar esta versión: utilizan los mismos nombres de contenedor y puertos. Para reutilizar un volumen de PostgreSQL previo, revisa antes la sección de migraciones.
 
 ## Requisitos
 
-Para levantar Medisalud en tu propio equipo, necesitas Docker instalado y en ejecución, junto con Docker Compose v2. Así no hace falta instalar Node.js ni PostgreSQL localmente. Si accedes a una instancia de demostración ya desplegada, basta con abrir su URL.
+Para levantar Medisalud en tu propio equipo, necesitas Docker instalado y en ejecución junto con Docker Compose v2; no hace falta instalar Node.js ni PostgreSQL localmente. Si accedes a la demostración desplegada en línea, basta con abrir su URL.
 
 - **Windows 10/11:** Docker Desktop instalado y activo, con WSL 2 habilitado.
 - **Linux:** Docker Engine y el complemento Docker Compose v2; el usuario debe tener permiso para acceder al daemon.
@@ -110,13 +118,13 @@ docker compose version
 docker info
 ```
 
-En Linux, si recibes `permission denied` al acceder a `/var/run/docker.sock`, vuelve a ejecutar los comandos de Docker con `sudo` o solicita al administrador permisos para usar Docker. En Windows y macOS, inicia Docker Desktop antes de ejecutar Compose.
+En Linux, si recibes `permission denied` al acceder a `/var/run/docker.sock`, ejecuta los comandos con `sudo` o agrega tu usuario al grupo `docker`. En Windows y macOS, abre Docker Desktop antes de ejecutar Compose.
 
 ## Configurar el entorno
 
-Docker Compose puede iniciar el proyecto sin un archivo de configuración: usa valores locales predeterminados para PostgreSQL y la URL del frontend. Para personalizar el entorno, crea un archivo `.env` en la raíz a partir de [`.env.example`](.env.example). Si ya tienes un `.env`, consérvalo y agrega a mano las variables que necesites.
+Docker Compose puede iniciar el proyecto sin archivo `.env` usando valores locales predeterminados para PostgreSQL y la URL del frontend. Para personalizar el entorno, crea `.env` en la raíz a partir de [`.env.example`](.env.example). Si ya tienes un `.env`, consérvalo y agrega a mano las variables que necesites.
 
-En Linux o macOS, si todavía no existe `.env`:
+En Linux o macOS:
 
 ```bash
 cp -n .env.example .env
@@ -128,25 +136,33 @@ En PowerShell:
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-El archivo `.env` está excluido de Git: guarda allí tus credenciales y no lo compartas ni lo subas al repositorio. La contraseña de PostgreSQL del ejemplo es solo para la demostración local. En un volumen de PostgreSQL ya creado, cambiar estas variables no actualiza por sí solo el usuario, la contraseña ni la base existentes.
+El archivo `.env` está excluido de Git: guarda allí tus credenciales y nunca lo subas al repositorio. La contraseña de PostgreSQL del ejemplo es solo para demostración local. En un volumen de PostgreSQL ya creado, cambiar estas variables no modifica el usuario, la contraseña ni la base existentes.
 
-No se crean cuentas de secretaría ni contraseñas por defecto. Después de iniciar los servicios, una persona administradora debe crear la primera cuenta como se indica más abajo. Las variables antiguas `SECRETARY_PASSWORD` y `SECRETARY_TOKEN_SECRET` ya no habilitan el acceso.
+No se crean cuentas de secretaría ni contraseñas por defecto. Después de iniciar los servicios, crea la primera cuenta desde la CLI como se indica más abajo. Las variables antiguas `SECRETARY_PASSWORD` y `SECRETARY_TOKEN_SECRET` ya no habilitan el acceso.
 
-Las credenciales de SendGrid o SMTP (email) y Twilio (WhatsApp) son opcionales para ejecutar la aplicación. Sin ellas, el sistema no podrá enviar notificaciones reales. Para usar Gmail en una demostración, descomenta las variables `SMTP_*` del `.env`, completa `SMTP_USER` y `SMTP_FROM` con tu dirección y usa una [contraseña de aplicación de Google](https://support.google.com/mail/answer/185833?hl=es) en `SMTP_PASS`. La plantilla usa `smtp.gmail.com` con el puerto 587 y `SMTP_SECURE=false` para iniciar la conexión mediante STARTTLS. Si también configuras SendGrid, el sistema lo usará con prioridad sobre SMTP.
+### Correo para códigos OTP y comprobantes
 
-Después de editar la configuración de correo, recrea el backend para que tome los nuevos valores:
+Las reservas web y «Consultar mis citas» requieren recibir un código OTP de 6 dígitos por correo. Tienes tres alternativas según el entorno:
+
+1. **Desarrollo o demo local sin credenciales externas (recomendado en local — Mailpit):** inicia con el Compose complementario `docker-compose.mailpit.yml`. Captura todos los correos localmente en [http://127.0.0.1:8025](http://127.0.0.1:8025):
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.mailpit.yml up -d --build
+   ```
+2. **SendGrid por API HTTPS (recomendado para Render Free y despliegues en la nube):** define `SENDGRID_API_KEY` y `SENDGRID_FROM` (con un remitente verificado en SendGrid). Tiene prioridad automática sobre `SMTP_*` y sale por el puerto HTTPS `443`.
+3. **SMTP tradicional (solo en local o hosts sin bloqueo SMTP):** descomenta `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` y `SMTP_FROM` en `.env` (por ejemplo, `smtp.gmail.com` en puerto `587` con `SMTP_SECURE=false` y una [contraseña de aplicación de Google](https://support.google.com/mail/answer/185833?hl=es)).
+
+Después de editar la configuración de correo en `.env`, recrea el backend para aplicar los nuevos valores:
 
 ```bash
 docker compose up -d --force-recreate backend
 ```
 
-Para despliegues públicos, configura `PUBLIC_WEB_URL` con la dirección HTTPS del frontend y define un `VERIFICATION_HMAC_SECRET` propio de al menos 32 caracteres aleatorios (cuando `NODE_ENV=production` o fuera de `development`/`test`, el backend rechaza arrancar si falta el secreto o si usa el valor de demostración).
+Para despliegues públicos, define `PUBLIC_WEB_URL` con la URL HTTPS del servicio y un `VERIFICATION_HMAC_SECRET` propio de al menos 32 caracteres aleatorios (cuando `NODE_ENV=production` o fuera de `development`/`test`, el backend rechaza arrancar si falta el secreto o si usa palabras de demostración).
 
 ## Ejecutar en Windows
 
-1. Instala y abre Docker Desktop. Si te pide habilitar WSL 2, sigue sus instrucciones y reinicia el equipo.
-2. Abre PowerShell en la raíz del proyecto. Desde el Explorador puedes abrir la carpeta, escribir `powershell` en la barra de dirección y pulsar Enter.
-3. Comprueba Docker:
+1. Instala y abre Docker Desktop (con WSL 2 habilitado).
+2. Abre PowerShell en la raíz del proyecto y verifica Docker:
 
 ```powershell
 docker --version
@@ -154,31 +170,31 @@ docker compose version
 docker info
 ```
 
-4. Configura el archivo .env siguiendo la sección anterior.
-5. Construye e inicia PostgreSQL, backend y frontend:
+3. Configura el archivo `.env` siguiendo la sección anterior.
+4. Construye e inicia los servicios (agrega `-f docker-compose.yml -f docker-compose.mailpit.yml` si quieres probar códigos OTP en local con Mailpit):
 
 ```powershell
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.mailpit.yml up -d --build
 ```
 
-6. Revisa el estado de los servicios y los registros del backend:
+*(Si usarás un proveedor real configurado en `.env`, ejecuta simplemente `docker compose up -d --build`.)*
+
+5. Revisa el estado y los registros del backend:
 
 ```powershell
 docker compose ps
 docker compose logs -f backend
 ```
 
-7. Si el volumen de PostgreSQL ya existía, aplica las migraciones pendientes de la sección siguiente. Después crea la primera cuenta desde una terminal interactiva:
+6. Si reutilizas un volumen de PostgreSQL previo, aplica las migraciones pendientes. Luego crea la primera cuenta de secretaría desde una terminal interactiva:
 
 ```powershell
 docker compose exec backend node src/cli/secretarias.js crear secretaria.demo
 ```
 
-El comando solicita la contraseña sin mostrarla. Usa al menos 12 bytes y no la incluyas en el comando ni en Git.
+El comando solicita la contraseña sin mostrarla (entre 12 y 256 bytes; no la incluyas como argumento ni en Git).
 
-8. Abre el portal en [http://localhost:5173](http://localhost:5173) y comprueba la API en [http://localhost:4000/api/health](http://localhost:4000/api/health).
-
-El paciente puede consultar y reservar sin iniciar sesión. El panel de secretaría solicita el usuario individual y su contraseña; la sesión vence en ocho horas.
+7. Abre el portal en [http://localhost:5173](http://localhost:5173), verifica la API en [http://localhost:4000/api/health](http://localhost:4000/api/health) y, si iniciaste con Mailpit, abre la bandeja local en [http://127.0.0.1:8025](http://127.0.0.1:8025).
 
 Para detener los contenedores conservando la base de datos:
 
@@ -186,26 +202,30 @@ Para detener los contenedores conservando la base de datos:
 docker compose down
 ```
 
-`docker compose down -v` también elimina el volumen y todos los datos locales. Úsalo solo cuando quieras reiniciar la base desde cero.
+`docker compose down -v` también elimina el volumen y todos los datos locales; úsalo solo cuando quieras reiniciar la base desde cero.
 
 ## Ejecutar en Linux o macOS
 
-Desde la raíz del proyecto, configura .env y ejecuta:
+Desde la raíz del proyecto, configura `.env` y levanta el entorno (con Mailpit local para capturar OTPs y comprobantes):
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.mailpit.yml up -d --build
 docker compose ps
 ```
 
-Si tu usuario de Linux no tiene acceso al daemon, antepón `sudo` a esos comandos; por ejemplo, `sudo docker compose up -d --build`.
+*(Para usar únicamente tu proveedor de correo configurado en `.env`, ejecuta `docker compose up -d --build`.)*
 
-Si el volumen ya existía, aplica las migraciones pendientes de la sección siguiente. Para crear la primera cuenta, ejecuta en una terminal interactiva `docker compose exec backend node src/cli/secretarias.js crear secretaria.demo` y escribe la contraseña cuando se solicite.
+Si tu usuario de Linux no tiene acceso al daemon, antepón `sudo`. Si el volumen ya existía, aplica las migraciones pendientes y luego crea la primera cuenta de secretaría:
 
-Usa las mismas direcciones locales indicadas arriba. Para detener los servicios sin borrar la base, ejecuta `docker compose down`.
+```bash
+docker compose exec backend node src/cli/secretarias.js crear secretaria.demo
+```
+
+Accede al portal en [http://localhost:5173](http://localhost:5173), la API en [http://localhost:4000/api/health](http://localhost:4000/api/health) y Mailpit en [http://127.0.0.1:8025](http://127.0.0.1:8025). Para detener sin borrar datos, ejecuta `docker compose down`.
 
 ## Administración de cuentas de secretaría
 
-El acceso a la terminal del contenedor es administrativo; no existe autorregistro desde el portal. Para crear otra cuenta, desactivarla, reactivarla o restablecer su contraseña:
+El acceso al CLI es administrativo; no existe autorregistro público. Para crear, desactivar, reactivar o restablecer una cuenta en Docker:
 
 ```bash
 docker compose exec backend node src/cli/secretarias.js crear secretaria.demo
@@ -214,110 +234,58 @@ docker compose exec backend node src/cli/secretarias.js activar secretaria.demo
 docker compose exec backend node src/cli/secretarias.js restablecer secretaria.demo
 ```
 
-El usuario admite entre 3 y 64 letras ASCII, números, puntos, guiones y guiones bajos; se normaliza a minúsculas. La contraseña debe tener entre 12 y 256 bytes y se ingresa en el prompt, no como argumento. Desactivar, reactivar o restablecer una cuenta revoca sus sesiones; una cuenta desactivada no puede iniciar sesión. Ante una pérdida de acceso, una persona con acceso administrativo restablece la contraseña con el mismo comando. Si fallan intentos repetidos, espera 15 minutos o pide un restablecimiento administrativo.
+Contra una base gestionada remota (por ejemplo, Neon), ejecuta el mismo script localmente anteponiendo `DATABASE_URL` (requiere dependencias instaladas en `backend/`):
+
+```bash
+DATABASE_URL="postgresql://..." node backend/src/cli/secretarias.js crear secretaria.demo
+```
+
+El nombre de usuario admite entre 3 y 64 letras ASCII, números, puntos, guiones y guiones bajos (normalizado a minúsculas). La contraseña debe tener entre 12 y 256 bytes y se ingresa en el prompt. Desactivar, reactivar o restablecer una cuenta revoca sus sesiones activas. Tras varios intentos fallidos consecutivos, el acceso se bloquea temporalmente por 15 minutos o hasta un restablecimiento administrativo.
 
 ## Base de datos y migraciones
 
-En una base nueva, Docker ejecuta los scripts SQL iniciales al crear el volumen por primera vez. No vuelve a ejecutar esos scripts sobre un volumen existente.
+En una base local nueva, Docker ejecuta automáticamente `database/01_init.sql` y `database/02_seed.sql` al crear el volumen por primera vez. Para inicializar o renovar los cupos semilla en una base PostgreSQL 16 gestionada (como Neon) sin necesidad de `psql`, usa el inicializador idempotente del backend:
 
-Para una base previa, haz un respaldo y corrige cualquier horario superpuesto antes de aplicar la migración del Sprint 2. En PowerShell:
-
-```powershell
-Get-Content -Raw .\database\migrations\20261028_sprint2.sql |
-  docker compose exec -T db psql -U medisalud -d medisalud_db
+```bash
+DATABASE_URL="postgresql://..." npm --prefix backend run db:init
+# Opciones disponibles: --schema-only | --seed-only
 ```
+
+### Actualizar un volumen de PostgreSQL existente
+
+En volúmenes creados antes de una versión posterior, haz un respaldo previo y aplica en orden únicamente las migraciones pendientes de `database/migrations/` (todas ya están incluidas en `database/01_init.sql` para instalaciones nuevas):
+
+| Orden | Archivo | Cambio que incorpora |
+| ---: | --- | --- |
+| 1 | `20261028_sprint2.sql` | Reglas y restricciones del Sprint 2 (corregir horarios superpuestos antes de aplicarla). |
+| 2 | `20261028_medicos_rut_normalizado.sql` | Unicidad de RUT normalizado en `medicos` (si detecta colisiones, se detiene e informa los IDs sin modificar datos). |
+| 3 | `20261028_notifications_leases.sql` | Columnas `claim_token` y `lease_until` para toma exclusiva en `notificaciones`. |
+| 4 | `20261028_idempotency_response.sql` | Persistencia de respuesta en idempotencia de reservas. |
+| 5 | `20261030_gestion_reservas.sql` | Gestión de cancelaciones, cambios de horario y múltiples avisos por cita (MED-20). |
+| 6 | `20261103_medicos_foto.sql` | Columnas binarias en PostgreSQL para fotografías de profesionales (MED-23). |
+| 7 | `20261107_cuentas_secretaria.sql` | Cuentas individuales y sesiones revocables de secretaría (MED-25/MED-26). |
+| 8 | `20261107_desvinculaciones_medico.sql` | Registro de desvinculación y revinculación de profesionales (MED-24). |
+| 9 | `20261108_auditoria_acciones_secretaria.sql` | Bitácora inmutable de auditoría de secretaría (MED-27). |
+| 10 | `20261125_verificacion_correo_mis_citas.sql` | Vínculos de consulta, verificación OTP, cuotas y acciones de recuperación asistida (MED-29). |
 
 En Linux/macOS:
 
 ```bash
-docker compose exec -T db psql -U medisalud -d medisalud_db < database/migrations/20261028_sprint2.sql
-```
-
-Si cambiaste POSTGRES_USER o POSTGRES_DB en .env, reemplaza los valores del comando. No ejecutes la migración contra producción sin revisar y respaldar la base.
-
-La migración de RUT normalizado protege también las instalaciones con volumen existente. Antes de aplicarla, revisa y respalda la base. Si detecta dos registros que representan el mismo RUT, se detiene e informa los IDs para resolver la colisión manualmente; no modifica esos registros. En PowerShell:
-
-```powershell
-Get-Content -Raw .\database\migrations\20261028_medicos_rut_normalizado.sql |
-  docker compose exec -T db psql -U medisalud -d medisalud_db
-```
-
-En Linux/macOS:
-
-```bash
-docker compose exec -T db psql -U medisalud -d medisalud_db < database/migrations/20261028_medicos_rut_normalizado.sql
-```
-
-Para instalaciones que aún no tienen las columnas de toma de notificaciones o la respuesta de idempotencia, aplica después las migraciones `20261028_notifications_leases.sql` y `20261028_idempotency_response.sql`, en ese orden. La base nueva ya incluye esos campos en `database/01_init.sql`.
-
-PowerShell:
-
-```powershell
-Get-Content -Raw .\database\migrations\20261028_notifications_leases.sql |
-  docker compose exec -T db psql -U medisalud -d medisalud_db
-Get-Content -Raw .\database\migrations\20261028_idempotency_response.sql |
-  docker compose exec -T db psql -U medisalud -d medisalud_db
-```
-
-Linux/macOS:
-
-```bash
-docker compose exec -T db psql -U medisalud -d medisalud_db < database/migrations/20261028_notifications_leases.sql
-docker compose exec -T db psql -U medisalud -d medisalud_db < database/migrations/20261028_idempotency_response.sql
-```
-
-Para habilitar la gestión de cancelaciones y cambios de cita en una base existente, aplica también la migración que permite varios avisos de cambio por reserva:
-
-```powershell
-Get-Content -Raw .\database\migrations\20261030_gestion_reservas.sql |
-  docker compose exec -T db psql -U medisalud -d medisalud_db
-```
-
-```bash
-docker compose exec -T db psql -U medisalud -d medisalud_db < database/migrations/20261030_gestion_reservas.sql
-```
-
-Después de las migraciones anteriores, para habilitar las fotos de profesionales en una base existente aplica una sola vez `20261103_medicos_foto.sql`, tras revisar la migración y respaldar la base:
-
-```bash
-docker compose exec -T db psql -U medisalud -d medisalud_db < database/migrations/20261103_medicos_foto.sql
-```
-
-En PowerShell, usa:
-
-```powershell
-Get-Content -Raw .\database\migrations\20261103_medicos_foto.sql |
-  docker compose exec -T db psql -U medisalud -d medisalud_db
-```
-
-Las fotos se guardan en PostgreSQL y persisten en el volumen existente `medisalud_pgdata`; no se necesita un volumen de archivos ni almacenamiento externo. En una base nueva, `01_init.sql` ya incluye las columnas.
-
-Para pasar una base existente a cuentas individuales, respáldala y aplica `20261107_cuentas_secretaria.sql` después de las migraciones anteriores:
-
-```bash
-docker compose exec -T db psql -U medisalud -d medisalud_db -v ON_ERROR_STOP=1 < database/migrations/20261107_cuentas_secretaria.sql
+docker compose exec -T db psql -U medisalud -d medisalud_db -v ON_ERROR_STOP=1 < database/migrations/<archivo.sql>
 ```
 
 En PowerShell:
 
 ```powershell
-Get-Content -Raw .\database\migrations\20261107_cuentas_secretaria.sql |
+Get-Content -Raw .\database\migrations\<archivo.sql> |
   docker compose exec -T db psql -U medisalud -d medisalud_db -v ON_ERROR_STOP=1
 ```
 
-Sustituye el usuario y la base si cambiaste las variables de PostgreSQL. Para evitar una interrupción en una base existente: aplica la migración con el backend anterior aún operativo, construye la nueva imagen con `docker compose build backend`, crea una cuenta con `docker compose run --rm --no-deps backend node src/cli/secretarias.js crear secretaria.demo` y luego actualiza el servicio con `docker compose up -d --no-deps backend`. Las sesiones anteriores dejan de ser válidas al desplegar la nueva versión y cada secretaria debe usar su cuenta individual. La migración no convierte la contraseña compartida en cuentas personales. En una base nueva, `01_init.sql` ya incluye las tablas.
-
-Para habilitar la desvinculación en una base existente, respáldala y aplica `20261107_desvinculaciones_medico.sql` después de la migración de cuentas:
-
-```bash
-docker compose exec -T db psql -U medisalud -d medisalud_db < database/migrations/20261107_desvinculaciones_medico.sql
-```
-
-En PowerShell, usa `Get-Content -Raw .\database\migrations\20261107_desvinculaciones_medico.sql | docker compose exec -T db psql -U medisalud -d medisalud_db`. Una base nueva ya incluye la tabla. Los profesionales inactivos anteriores no tienen fecha, motivo ni responsable retroactivos.
+Sustituye `medisalud` y `medisalud_db` si cambiaste `POSTGRES_USER` o `POSTGRES_DB` en `.env`. Al migrar a `20261107_cuentas_secretaria.sql` sin interrupción, aplica la migración, construye la nueva imagen (`docker compose build backend`), crea al menos una cuenta con `docker compose run --rm --no-deps backend node src/cli/secretarias.js crear secretaria.demo` y luego actualiza el servicio (`docker compose up -d --no-deps backend`).
 
 ## Verificación automatizada
 
-Para ejecutar las comprobaciones de calidad localmente necesitas Node.js 22.22.2 o posterior, mientras sea menor que la versión 27. Esta versión mínima mantiene las pruebas de frontend compatibles con las dependencias fijadas en `frontend/package-lock.json`. Instala dependencias desde los tres lockfiles y ejecuta el conjunto habitual:
+Para ejecutar las comprobaciones de calidad localmente necesitas Node.js `>=22.22.2 <27` (referencia en [`.nvmrc`](.nvmrc)). Instala dependencias desde los tres lockfiles y ejecuta la verificación completa:
 
 ```bash
 npm ci
@@ -326,9 +294,11 @@ npm ci --prefix frontend
 npm run check
 ```
 
-`npm run check` ejecuta ESLint, verifica el formato con Prettier, corre las pruebas unitarias de backend y frontend, revisa la sintaxis del arranque del backend y crea el build de Vite con Tailwind incluido. El navegador ya no descarga estilos desde un CDN.
+`npm run check` ejecuta ESLint, verifica el formato con Prettier, corre las pruebas unitarias de backend y frontend (incluidos los contratos compartidos de RUT), valida la sintaxis de arranque del backend y compila el frontend con Vite y Tailwind CSS.
 
-Las pruebas de aceptación Sprint 1 y Sprint 3 modifican datos y solo aceptan una base local cuyo nombre termina en `_test`, declarada explícitamente mediante `TEST_DATABASE_URL` y `TEST_API_URL`. Usa el Compose aislado, que mantiene PostgreSQL en memoria y no lee ni modifica la base normal del proyecto:
+### Pruebas de aceptación y concurrencia (entorno aislado)
+
+Las suites de aceptación modifican datos y solo se ejecutan contra una base local cuyo nombre termine en `_test`, declarada mediante `TEST_DATABASE_URL` y `TEST_API_URL`. Usa el Compose descartable [`docker-compose.test.yml`](docker-compose.test.yml), que levanta PostgreSQL 16 en memoria y Mailpit (`mailpit-test`) sin tocar la base normal del proyecto:
 
 ```bash
 docker compose -f docker-compose.test.yml down -v
@@ -338,17 +308,23 @@ docker compose -f docker-compose.test.yml exec -T backend-test npm run test:spri
 docker compose -f docker-compose.test.yml exec -T backend-test npm run test:gestion-reservas
 docker compose -f docker-compose.test.yml exec -T backend-test npm run test:fotos-medicos
 docker compose -f docker-compose.test.yml exec -T backend-test npm run test:secretarias
+docker compose -f docker-compose.test.yml exec -T backend-test node tests/verify-desvinculacion-medico.js
+docker compose -f docker-compose.test.yml exec -T backend-test npm run test:auditoria
+docker compose -f docker-compose.test.yml exec -T backend-test npm run test:med29
+docker compose -f docker-compose.test.yml exec -T backend-test npm run test:med31
 docker compose -f docker-compose.test.yml down -v
 ```
 
-Para repetir la aceptación desde una base vacía, ejecuta `down -v` antes de volver a `up`. El servicio de prueba no tiene credenciales de proveedores: valida la cola local, pero no entrega correos ni mensajes reales. CI ejecuta las mismas suites sobre PostgreSQL 16 descartable.
+Para repetir desde una base vacía, ejecuta `down -v` antes de volver a `up`. El entorno de prueba utiliza Mailpit local para validar el flujo completo de códigos OTP y avisos sin contactar proveedores externos. GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) ejecuta automáticamente `npm run check` y las suites de aceptación sobre PostgreSQL 16 y Mailpit descartables.
 
-La prueba de aceptación Sprint 1 lanza 40 consultas de disponibilidad y 40 reservas sobre el mismo bloque en una carga mixta. Verifica el p95 observado por el cliente para ambos endpoints (<= 2,0 s), una única cita confirmada y 39 rechazos; también comprueba reservas simultáneas en bloques distintos. La reserva usa `SERIALIZABLE`, permite hasta cinco intentos totales ante abortos de serialización y limita cada espera de bloqueo a 1,5 s.
+- **`test:sprint1`:** lanza 40 consultas de disponibilidad y 40 reservas simultáneas sobre el mismo bloque en carga mixta; verifica p95 <= 2,0 s, una única reserva confirmada y 39 rechazos, además de reservas paralelas en bloques distintos.
+- **`test:med29`:** valida extremo a extremo verificación OTP en reservas web, «Consultar mis citas», cuotas, privacidad de respuestas `202` y recuperación asistida con Mailpit.
+- **`test:med31`:** valida prevención concurrente (`SERIALIZABLE`) de cruces de box (`BOX_OVERLAP`, `BOX_CONFLICT`) y de paciente (`PATIENT_OVERLAP`), ocultamiento de detalles en canal web y filtrado en `/api/disponibilidad`.
 
-La prueba de gestión de citas usa la base descartable y verifica acceso de secretaría, validaciones, rechazo de un cupo bloqueado, cambio de horario, cancelación y actualización de avisos y recordatorios. Limpia las citas y agendas que crea al terminar.
-
-El contrato de errores HTTP y la representación aceptada para RUT están descritos en [API_CONTRACT.md](API_CONTRACT.md).
+El detalle completo de endpoints, errores estructurados y formato de RUT se encuentra en [API_CONTRACT.md](API_CONTRACT.md).
 
 ## Despliegue gratuito para demostración
 
-Para publicar la demo académica en un host gratuito (**Neon** para PostgreSQL 16 + **Render** como servicio web full-stack que compila y sirve el frontend junto a la API), sigue la guía paso a paso en [docs/DESPLIEGUE_DEMO.md](docs/DESPLIEGUE_DEMO.md) junto con el manifiesto [render.yaml](render.yaml).
+La rama `main` está preparada para publicarse sin costo usando **Neon** (PostgreSQL 16) + **Render** (servicio web full-stack que compila el frontend y sirve React + Express desde un solo dominio HTTPS) + **SendGrid Web API** (envío de códigos OTP y comprobantes por HTTPS puerto `443`, evitando el bloqueo SMTP del plan gratuito de Render).
+
+Consulta el paso a paso completo en [docs/DESPLIEGUE_DEMO.md](docs/DESPLIEGUE_DEMO.md) junto con el manifiesto [render.yaml](render.yaml).
