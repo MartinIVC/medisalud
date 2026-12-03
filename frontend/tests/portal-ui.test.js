@@ -1697,10 +1697,17 @@ test('el portal del paciente filtra horarios por jornada y permite restablecerla
   );
 
   const periodSelect = screen.getByLabelText('Jornada');
+  assert.equal(screen.getAllByRole('heading', { level: 3, name: 'Dra. Prueba' }).length, 1);
+  assert.ok(screen.getByText('Mañana y tarde'));
+  assert.ok(screen.getByRole('heading', { level: 4, name: 'Mañana' }));
+  assert.ok(screen.getByRole('heading', { level: 4, name: 'Tarde' }));
   assert.ok(screen.getByRole('button', { name: '09:00, Dra. Prueba, 30 minutos' }));
   assert.ok(screen.getByRole('button', { name: '15:00, Dra. Prueba, 30 minutos' }));
 
   fireEvent.change(periodSelect, { target: { value: 'TARDE' } });
+  assert.equal(screen.getAllByRole('heading', { level: 3, name: 'Dra. Prueba' }).length, 1);
+  assert.equal(screen.queryByRole('heading', { level: 4, name: 'Mañana' }), null);
+  assert.equal(screen.queryByRole('heading', { level: 4, name: 'Tarde' }), null);
   assert.equal(screen.queryByRole('button', { name: '09:00, Dra. Prueba, 30 minutos' }), null);
   assert.ok(screen.getByRole('button', { name: '15:00, Dra. Prueba, 30 minutos' }));
 
@@ -1715,7 +1722,7 @@ test('el portal del paciente filtra horarios por jornada y permite restablecerla
         especialidades: [{ id: 1, nombre: 'General' }],
         medicosFiltrados: [{ id: 1, nombre: 'Dra. Prueba', especialidad_nombre: 'General' }],
         disponibilidad: { bloques: [morningSlot] },
-        groupedBlocks: { 'Dra. Prueba · Mañana': [morningSlot] },
+        groupedBlocks: { 'doctor:1': [morningSlot] },
         fieldTouched: {},
         pacienteRut: '',
         pacienteNombre: '',
@@ -1733,4 +1740,135 @@ test('el portal del paciente filtra horarios por jornada y permite restablecerla
   fireEvent.click(screen.getByRole('button', { name: 'Ver todas las jornadas' }));
   assert.equal(periodSelect.value, 'TODAS');
   assert.ok(screen.getByRole('button', { name: '09:00, Dra. Prueba, 30 minutos' }));
+});
+
+test('cada profesional aparece en una única tarjeta con jornadas mañana y tarde y conserva el orden del catálogo', async () => {
+  const { default: usePatientPortal } = await server.ssrLoadModule(
+    '/src/features/paciente/usePatientPortal.js',
+  );
+  const { default: PatientPortal } = await server.ssrLoadModule(
+    '/src/features/paciente/PatientPortal.jsx',
+  );
+  const originalFetch = globalThis.fetch;
+  const dialogPrototype = dom.window.HTMLDialogElement.prototype;
+  const originalShowModal = dialogPrototype.showModal;
+  const originalClose = dialogPrototype.close;
+  dialogPrototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  dialogPrototype.close = function () {
+    this.removeAttribute('open');
+  };
+  const jsonOk = (body) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  const doctors = [
+    {
+      id: 11,
+      nombre: 'Dr. Abdullah Khalil',
+      especialidad_id: 1,
+      especialidad_nombre: 'Medicina General',
+      box_atencion: 'Box 103',
+    },
+    {
+      id: 2,
+      nombre: 'Dr. Alejandro Soto',
+      especialidad_id: 1,
+      especialidad_nombre: 'Medicina General',
+      box_atencion: 'Box 101',
+    },
+  ];
+  const slots = [
+    {
+      agenda_id: 101,
+      medico_id: 11,
+      medico_nombre: 'Dr. Abdullah Khalil',
+      especialidad_nombre: 'Medicina General',
+      box_atencion: 'Box 103',
+      fecha: '2027-01-15',
+      hora_inicio: '09:00',
+      hora_fin: '09:30',
+      duracion_min: 30,
+    },
+    {
+      agenda_id: 102,
+      medico_id: 2,
+      medico_nombre: 'Dr. Alejandro Soto',
+      especialidad_nombre: 'Medicina General',
+      box_atencion: 'Box 101',
+      fecha: '2027-01-15',
+      hora_inicio: '09:00',
+      hora_fin: '09:30',
+      duracion_min: 30,
+    },
+    {
+      agenda_id: 103,
+      medico_id: 11,
+      medico_nombre: 'Dr. Abdullah Khalil',
+      especialidad_nombre: 'Medicina General',
+      box_atencion: 'Box 103',
+      fecha: '2027-01-15',
+      hora_inicio: '12:00',
+      hora_fin: '12:30',
+      duracion_min: 30,
+    },
+    {
+      agenda_id: 104,
+      medico_id: 2,
+      medico_nombre: 'Dr. Alejandro Soto',
+      especialidad_nombre: 'Medicina General',
+      box_atencion: 'Box 101',
+      fecha: '2027-01-15',
+      hora_inicio: '12:30',
+      hora_fin: '13:00',
+      duracion_min: 30,
+    },
+  ];
+
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.includes('/api/especialidades')) {
+      return jsonOk({ ok: true, especialidades: [{ id: 1, nombre: 'Medicina General' }] });
+    }
+    if (path.includes('/api/medicos')) {
+      return jsonOk({ ok: true, medicos: doctors });
+    }
+    if (path.includes('/api/disponibilidad')) {
+      return jsonOk({ ok: true, total: slots.length, bloques: slots });
+    }
+    throw new Error(`URL inesperada: ${path}`);
+  };
+
+  function Harness() {
+    const { state, actions } = usePatientPortal({
+      medicos: doctors,
+      especialidades: [{ id: 1, nombre: 'Medicina General' }],
+    });
+    return React.createElement(PatientPortal, { state, actions });
+  }
+
+  try {
+    const screen = render(React.createElement(Harness));
+    await waitFor(() => {
+      assert.ok(screen.getByRole('button', { name: '12:00, Dr. Abdullah Khalil, 30 minutos' }));
+    });
+
+    const doctorHeadings = screen.getAllByRole('heading', { level: 3 }).map((el) => el.textContent);
+    assert.deepEqual(doctorHeadings, ['Dr. Abdullah Khalil', 'Dr. Alejandro Soto']);
+
+    const afternoonButton = screen.getByRole('button', {
+      name: '12:00, Dr. Abdullah Khalil, 30 minutos',
+    });
+    fireEvent.click(afternoonButton);
+    assert.ok(screen.getByRole('dialog'));
+    assert.equal(afternoonButton.getAttribute('aria-pressed'), 'true');
+  } finally {
+    cleanup();
+    globalThis.fetch = originalFetch;
+    dialogPrototype.showModal = originalShowModal;
+    dialogPrototype.close = originalClose;
+  }
 });
