@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const { pool: defaultPool } = require('../db');
 const { withTransaction } = require('../db/transaction');
-const { deliverEmail } = require('./email-provider');
+const { deliverEmail, renderEmailHtml } = require('./email-provider');
 const {
   PURPOSES,
   computeCodeHmac,
@@ -14,46 +14,37 @@ const LEASE_MS = 60_000;
 const DELIVERY_TIMEOUT_MS = 15_000;
 
 function buildVerificationEmail({ solicitudId, proposito, correo, codigo }) {
+  let subject;
+  let text;
   if (proposito === PURPOSES.RESERVA) {
-    return {
-      to: correo,
-      subject: 'Código de verificación para reservar hora — Medisalud',
-      text: [
-        'Hola,',
-        '',
-        `Tu código de verificación para confirmar una reserva en Medisalud es: ${codigo}`,
-        '',
-        'Finalidad: verificar tu correo antes de confirmar la reserva de una hora.',
-        'Vigencia: 10 minutos (un solo uso).',
-        '',
-        'Si no solicitaste este código, puedes ignorar este mensaje.',
-      ].join('\n'),
-    };
-  }
-
-  if (proposito === PURPOSES.RECUPERACION) {
-    return {
-      to: correo,
-      subject: 'Código de recuperación de historial de citas — Medisalud',
-      text: [
-        'Hola,',
-        '',
-        `Tu código de recuperación asistida en Medisalud es: ${codigo}`,
-        `Identificador de solicitud: ${solicitudId}`,
-        '',
-        'Finalidad: confirmar la vinculación de tus citas seleccionadas con este correo electrónico.',
-        'Vigencia: 10 minutos (un solo uso).',
-        '',
-        'Ingresa el identificador de solicitud y este código en "Consultar mis citas" del portal de pacientes.',
-        'Si no reconoces esta gestión, ignora este mensaje o comunícate con secretaría.',
-      ].join('\n'),
-    };
-  }
-
-  return {
-    to: correo,
-    subject: 'Código para consultar tus citas — Medisalud',
-    text: [
+    subject = 'Código de verificación para reservar hora — Medisalud';
+    text = [
+      'Hola,',
+      '',
+      `Tu código de verificación para confirmar una reserva en Medisalud es: ${codigo}`,
+      '',
+      'Finalidad: verificar tu correo antes de confirmar la reserva de una hora.',
+      'Vigencia: 10 minutos (un solo uso).',
+      '',
+      'Si no solicitaste este código, puedes ignorar este mensaje.',
+    ].join('\n');
+  } else if (proposito === PURPOSES.RECUPERACION) {
+    subject = 'Código de recuperación de historial de citas — Medisalud';
+    text = [
+      'Hola,',
+      '',
+      `Tu código de recuperación asistida en Medisalud es: ${codigo}`,
+      `Identificador de solicitud: ${solicitudId}`,
+      '',
+      'Finalidad: confirmar la vinculación de tus citas seleccionadas con este correo electrónico.',
+      'Vigencia: 10 minutos (un solo uso).',
+      '',
+      'Ingresa el identificador de solicitud y este código en "Consultar mis citas" del portal de pacientes.',
+      'Si no reconoces esta gestión, ignora este mensaje o comunícate con secretaría.',
+    ].join('\n');
+  } else {
+    subject = 'Código para consultar tus citas — Medisalud';
+    text = [
       'Hola,',
       '',
       `Tu código para consultar tus citas en Medisalud es: ${codigo}`,
@@ -62,7 +53,14 @@ function buildVerificationEmail({ solicitudId, proposito, correo, codigo }) {
       'Vigencia: 10 minutos (un solo uso).',
       '',
       'Si no solicitaste esta consulta, puedes ignorar este mensaje.',
-    ].join('\n'),
+    ].join('\n');
+  }
+
+  return {
+    to: correo,
+    subject,
+    text,
+    html: renderEmailHtml({ subject, text }),
   };
 }
 
@@ -250,6 +248,9 @@ function createVerificationWorker({
             throw new Error('El proveedor devolvió un estado de aceptación desconocido.');
           }
         } catch (error) {
+          console.error(
+            `[Verificación] Error al enviar código (solicitud=${row.id}, proposito=${row.proposito}): ${error?.message || 'Error de proveedor'}`,
+          );
           await markVerificationFailed(database, row, error);
           return;
         }

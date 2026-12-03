@@ -5,6 +5,7 @@ const { HttpError } = require('../middleware/errors');
 const { buildCancellationNotice, buildRescheduleNotice } = require('../notifications/templates');
 const { recordAuditEvent } = require('./auditoria');
 const { assertNoPatientOverlap, assertNoBoxOverlap } = require('./conflictos-cita');
+const { resolvePublicWebUrl } = require('../utils/public-url');
 
 function isEmailProviderConfigured(env = process.env) {
   return Boolean((env.SENDGRID_API_KEY && env.SENDGRID_FROM) || env.SMTP_HOST);
@@ -104,7 +105,7 @@ async function manageReservation({
   agendaId,
   motivo,
   secretary,
-  publicWebUrl = process.env.PUBLIC_WEB_URL || 'http://localhost:5173',
+  publicWebUrl = resolvePublicWebUrl(),
   randomBytes = crypto.randomBytes,
 }) {
   if (!['CANCELAR', 'MOVER'].includes(action)) {

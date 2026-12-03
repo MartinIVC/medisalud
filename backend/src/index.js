@@ -3,6 +3,13 @@ const { pool } = require('./db');
 const { processNotificationQueue } = require('./notifications/queue');
 const { processVerificationQueue } = require('./notifications/verification-worker');
 const { validateHmacSecretConfig } = require('./services/verificacion-correo');
+const { isProductionEnv, hasConfiguredPublicWebUrl } = require('./utils/public-url');
+
+function resolveNotificationPollIntervalMs(env = process.env) {
+  const parsed = Number(env.NOTIFICATION_POLL_INTERVAL_MS);
+  if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  return isProductionEnv(env) ? 60_000 : 10_000;
+}
 
 function start({
   port = Number(process.env.PORT || 4000),
@@ -12,6 +19,12 @@ function start({
   env = process.env,
 } = {}) {
   validateHmacSecretConfig(env);
+  if (isProductionEnv(env) && !hasConfiguredPublicWebUrl(env)) {
+    console.warn(
+      '[Medisalud Backend] Advertencia: PUBLIC_WEB_URL y RENDER_EXTERNAL_URL no están definidas en producción; los enlaces en correos usarán http://localhost:5173.',
+    );
+  }
+  const pollIntervalMs = resolveNotificationPollIntervalMs(env);
   let processingQueue = false;
   const processNotifications = async () => {
     if (processingQueue) return;
@@ -34,7 +47,7 @@ function start({
     console.log(`[Medisalud Backend] Servidor activo en http://0.0.0.0:${port}`);
   });
   processNotifications();
-  const timer = setInterval(processNotifications, 10_000);
+  const timer = setInterval(processNotifications, pollIntervalMs);
   timer.unref();
 
   return {
@@ -63,4 +76,4 @@ if (require.main === module) {
   process.once('SIGTERM', shutdown);
 }
 
-module.exports = { start };
+module.exports = { start, resolveNotificationPollIntervalMs };

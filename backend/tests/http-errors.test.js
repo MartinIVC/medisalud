@@ -37,3 +37,15 @@ test('JSON inválido y base desconectada usan el contrato de error común', () =
   assert.equal(unavailable.body.code, 'SERVICE_UNAVAILABLE');
   assert.equal(unavailable.body.error.includes('connection details'), false);
 });
+
+test('códigos transitorios de desconexión y reinicio de PostgreSQL/Neon responden 503', () => {
+  for (const code of ['57P01', '57P03', '08006', 'ECONNRESET', 'ETIMEDOUT', '53300']) {
+    const res = response();
+    const error = new Error(`fallo transitorio interno ${code}`);
+    error.code = code;
+    errorHandler(error, {}, res, () => {});
+    assert.equal(res.statusCode, 503, `El código ${code} debe mapearse a HTTP 503`);
+    assert.equal(res.body.code, 'SERVICE_UNAVAILABLE');
+    assert.equal(res.body.error.includes('fallo transitorio interno'), false);
+  }
+});

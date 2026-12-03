@@ -168,7 +168,7 @@ async function evaluateAndConsumeLimits(client, checks) {
     }))
     .sort((left, right) => left.keyHash.localeCompare(right.keyHash));
 
-  const nowMs = Date.now();
+  const fallbackNowMs = Date.now();
   const lockedStates = [];
 
   for (const check of ordered) {
@@ -181,7 +181,7 @@ async function evaluateAndConsumeLimits(client, checks) {
     );
 
     const existing = await client.query(
-      `SELECT conteo, ventana_inicio, ultimo_evento
+      `SELECT conteo, ventana_inicio, ultimo_evento, NOW() AS db_now
        FROM limites_verificacion_correo
        WHERE clave_hash = $1
        FOR UPDATE`,
@@ -193,6 +193,7 @@ async function evaluateAndConsumeLimits(client, checks) {
       ventana_inicio: EPOCH_ISO,
       ultimo_evento: EPOCH_ISO,
     };
+    const nowMs = row.db_now ? new Date(row.db_now).getTime() : fallbackNowMs;
     const windowStartMs = new Date(row.ventana_inicio).getTime();
     const lastEventMs = new Date(row.ultimo_evento).getTime();
     const windowExpired = nowMs - windowStartMs >= check.windowMs;
@@ -295,20 +296,25 @@ async function requestBookingVerification({
     }
 
     const solicitudId = generateOpaqueId(24);
-    const expiraEn = new Date(Date.now() + config.codeTtlMs);
+    const expiraEnFallback = new Date(Date.now() + config.codeTtlMs).toISOString();
     const reenvioEn = new Date(Date.now() + config.resendCooldownMs);
 
-    await client.query(
+    const inserted = await client.query(
       `INSERT INTO solicitudes_verificacion_correo (
          id, proposito, paciente_rut, correo_normalizado, estado_envio, expira_en
-       ) VALUES ($1, $2, $3, $4, 'PENDIENTE', $5)`,
-      [solicitudId, PURPOSES.RESERVA, rut, correo, expiraEn.toISOString()],
+       ) VALUES ($1, $2, $3, $4, 'PENDIENTE', NOW() + ($5 * INTERVAL '1 millisecond'))
+       RETURNING expira_en`,
+      [solicitudId, PURPOSES.RESERVA, rut, correo, config.codeTtlMs],
     );
+
+    const expiraEnIso = inserted?.rows?.[0]?.expira_en
+      ? new Date(inserted.rows[0].expira_en).toISOString()
+      : expiraEnFallback;
 
     return {
       limited: false,
       solicitudId,
-      expiraEn: expiraEn.toISOString(),
+      expiraEn: expiraEnIso,
       reenvioEn: reenvioEn.toISOString(),
     };
   });
@@ -352,7 +358,8 @@ async function verifyBookingCode({
   const outcome = await withTransaction(database, async (client) => {
     const found = await client.query(
       `SELECT id, proposito, paciente_rut, correo_normalizado, codigo_hmac,
-              intentos_verificacion, expira_en, consumida_en, revocada_en
+              intentos_verificacion, expira_en, consumida_en, revocada_en,
+              (expira_en <= NOW()) AS expirada
        FROM solicitudes_verificacion_correo
        WHERE id = $1
        FOR UPDATE`,
@@ -361,13 +368,17 @@ async function verifyBookingCode({
 
     if (!found.rowCount) return { ok: false };
     const reqRow = found.rows[0];
+    const isExpired =
+      typeof reqRow.expirada === 'boolean'
+        ? reqRow.expirada
+        : new Date(reqRow.expira_en).getTime() <= Date.now();
 
     if (
       reqRow.proposito !== PURPOSES.RESERVA ||
       reqRow.consumida_en ||
       reqRow.revocada_en ||
       !reqRow.codigo_hmac ||
-      new Date(reqRow.expira_en).getTime() <= Date.now() ||
+      isExpired ||
       reqRow.intentos_verificacion >= config.maxAttemptsPerRequest
     ) {
       return { ok: false };
@@ -414,25 +425,23 @@ async function verifyBookingCode({
 
     const authToken = generateOpaqueId(32);
     const tokenHash = hashSecretToken(authToken);
-    const authExpiraEn = new Date(Date.now() + config.authTtlMs);
+    const authExpiraEnFallback = new Date(Date.now() + config.authTtlMs).toISOString();
 
-    await client.query(
+    const authInserted = await client.query(
       `INSERT INTO autorizaciones_reserva_correo (
          token_hash, solicitud_id, paciente_rut, correo_normalizado, expira_en
-       ) VALUES ($1, $2, $3, $4, $5)`,
-      [
-        tokenHash,
-        reqRow.id,
-        reqRow.paciente_rut,
-        reqRow.correo_normalizado,
-        authExpiraEn.toISOString(),
-      ],
+       ) VALUES ($1, $2, $3, $4, NOW() + ($5 * INTERVAL '1 millisecond'))
+       RETURNING expira_en`,
+      [tokenHash, reqRow.id, reqRow.paciente_rut, reqRow.correo_normalizado, config.authTtlMs],
     );
+    const authExpiraEnIso = authInserted?.rows?.[0]?.expira_en
+      ? new Date(authInserted.rows[0].expira_en).toISOString()
+      : authExpiraEnFallback;
 
     return {
       ok: true,
       autorizacion_reserva: authToken,
-      expira_en: authExpiraEn.toISOString(),
+      expira_en: authExpiraEnIso,
       rut: reqRow.paciente_rut,
       correo: reqRow.correo_normalizado,
     };
@@ -484,19 +493,23 @@ async function requestLookupVerification({
 
     const link = linkResult.rows[0];
     const solicitudId = generateOpaqueId(24);
-    await client.query(
+    const inserted = await client.query(
       `INSERT INTO solicitudes_verificacion_correo (
          id, proposito, paciente_rut, correo_normalizado, vinculo_id, vinculo_version, estado_envio, expira_en
-       ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDIENTE', $7)`,
-      [solicitudId, PURPOSES.CONSULTA, rut, correo, link.id, link.version, expiraEn],
+       ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDIENTE', NOW() + ($7 * INTERVAL '1 millisecond'))
+       RETURNING expira_en`,
+      [solicitudId, PURPOSES.CONSULTA, rut, correo, link.id, link.version, config.codeTtlMs],
     );
+    const persistedExpiraEn = inserted?.rows?.[0]?.expira_en
+      ? new Date(inserted.rows[0].expira_en).toISOString()
+      : expiraEn;
 
-    return { enqueued: true, solicitudId };
+    return { enqueued: true, solicitudId, expiraEn: persistedExpiraEn };
   });
 
   return {
     solicitud_id: outcome.solicitudId,
-    expira_en: expiraEn,
+    expira_en: outcome.expiraEn || expiraEn,
     reenvio_disponible_en: reenvioEn,
     mensaje: GENERIC_LOOKUP_MESSAGE,
     _enqueued: outcome.enqueued,
@@ -522,6 +535,7 @@ async function verifyLookupCode({
       `SELECT s.id, s.proposito, s.paciente_rut, s.correo_normalizado,
               s.vinculo_id, s.vinculo_version, s.codigo_hmac,
               s.intentos_verificacion, s.expira_en, s.consumida_en, s.revocada_en,
+              (s.expira_en <= NOW()) AS expirada,
               v.version AS vinculo_version_actual
        FROM solicitudes_verificacion_correo s
        LEFT JOIN vinculos_consulta_paciente v ON v.id = s.vinculo_id
@@ -532,6 +546,10 @@ async function verifyLookupCode({
 
     if (!found.rowCount) return { ok: false };
     const reqRow = found.rows[0];
+    const isExpired =
+      typeof reqRow.expirada === 'boolean'
+        ? reqRow.expirada
+        : new Date(reqRow.expira_en).getTime() <= Date.now();
 
     if (
       reqRow.proposito !== PURPOSES.CONSULTA ||
@@ -540,7 +558,7 @@ async function verifyLookupCode({
       reqRow.consumida_en ||
       reqRow.revocada_en ||
       !reqRow.codigo_hmac ||
-      new Date(reqRow.expira_en).getTime() <= Date.now() ||
+      isExpired ||
       reqRow.intentos_verificacion >= config.maxAttemptsPerRequest
     ) {
       return { ok: false };
@@ -786,11 +804,12 @@ async function createRecoveryRequest({
       }
     }
 
-    await client.query(
+    const inserted = await client.query(
       `INSERT INTO solicitudes_verificacion_correo (
          id, proposito, paciente_rut, correo_normalizado, vinculo_id, vinculo_version,
          citas_ids, secretaria_id, motivo, estado_envio, expira_en
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7::int[], $8, $9, 'PENDIENTE', $10)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7::int[], $8, $9, 'PENDIENTE', NOW() + ($10 * INTERVAL '1 millisecond'))
+       RETURNING expira_en`,
       [
         solicitudId,
         PURPOSES.RECUPERACION,
@@ -801,9 +820,12 @@ async function createRecoveryRequest({
         citasIds,
         secretary.id,
         motivo,
-        expiraEn.toISOString(),
+        config.codeTtlMs,
       ],
     );
+    const expiraEnIso = inserted?.rows?.[0]?.expira_en
+      ? new Date(inserted.rows[0].expira_en).toISOString()
+      : expiraEn.toISOString();
 
     await recordAuditEvent(client, {
       secretary,
@@ -822,7 +844,7 @@ async function createRecoveryRequest({
       rut,
       correo_destino: correo,
       citas_ids: citasIds,
-      expira_en: expiraEn.toISOString(),
+      expira_en: expiraEnIso,
       mensaje:
         'Solicitud de recuperación creada. Se solicitó el envío del código de verificación al correo de destino.',
     };
@@ -914,7 +936,8 @@ async function confirmRecoveryCode({
     const found = await client.query(
       `SELECT id, proposito, paciente_rut, correo_normalizado, vinculo_id, vinculo_version,
               citas_ids, secretaria_id, motivo, codigo_hmac, intentos_verificacion,
-              expira_en, consumida_en, revocada_en, creado_en
+              expira_en, consumida_en, revocada_en, creado_en,
+              (expira_en <= NOW()) AS expirada
        FROM solicitudes_verificacion_correo
        WHERE id = $1
        FOR UPDATE`,
@@ -923,6 +946,10 @@ async function confirmRecoveryCode({
 
     if (!found.rowCount) return { ok: false };
     const reqRow = found.rows[0];
+    const isExpired =
+      typeof reqRow.expirada === 'boolean'
+        ? reqRow.expirada
+        : new Date(reqRow.expira_en).getTime() <= Date.now();
 
     if (
       reqRow.proposito !== PURPOSES.RECUPERACION ||
@@ -931,7 +958,7 @@ async function confirmRecoveryCode({
       !reqRow.codigo_hmac ||
       !Array.isArray(reqRow.citas_ids) ||
       reqRow.citas_ids.length === 0 ||
-      new Date(reqRow.expira_en).getTime() <= Date.now() ||
+      isExpired ||
       reqRow.intentos_verificacion >= config.maxAttemptsPerRequest
     ) {
       return { ok: false };
