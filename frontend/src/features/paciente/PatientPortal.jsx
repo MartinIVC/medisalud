@@ -77,6 +77,73 @@ function nextDates(selectedDate, today) {
   });
 }
 
+function isMorningBlock(block) {
+  return Number(String(block?.hora_inicio || '').slice(0, 2)) < 12;
+}
+
+function doctorGroupKey(block) {
+  if (block?.medico_id !== undefined && block?.medico_id !== null) {
+    return `doctor:${block.medico_id}`;
+  }
+  return `name:${block?.medico_nombre || ''}`;
+}
+
+function compareBlocksByTime(left, right) {
+  return String(left?.hora_inicio || '').localeCompare(String(right?.hora_inicio || ''));
+}
+
+function buildVisibleDoctorGroups(groupedBlocks, fallbackBlocks, selectedJornada) {
+  const flattenedGrouped = Object.values(groupedBlocks || {}).flat();
+  const sourceBlocks = flattenedGrouped.length ? flattenedGrouped : fallbackBlocks || [];
+  const byDoctor = new Map();
+
+  for (const block of sourceBlocks) {
+    const morning = isMorningBlock(block);
+    if (selectedJornada === 'MANANA' && !morning) continue;
+    if (selectedJornada === 'TARDE' && morning) continue;
+
+    const key = doctorGroupKey(block);
+    let entry = byDoctor.get(key);
+    if (!entry) {
+      entry = {
+        key,
+        doctor: block,
+        morningBlocks: [],
+        afternoonBlocks: [],
+      };
+      byDoctor.set(key, entry);
+    }
+    if (morning) entry.morningBlocks.push(block);
+    else entry.afternoonBlocks.push(block);
+  }
+
+  return Array.from(byDoctor.values(), (entry) => {
+    const morningBlocks = [...entry.morningBlocks].sort(compareBlocksByTime);
+    const afternoonBlocks = [...entry.afternoonBlocks].sort(compareBlocksByTime);
+    const blocks = [...morningBlocks, ...afternoonBlocks];
+    const hasMorning = morningBlocks.length > 0;
+    const hasAfternoon = afternoonBlocks.length > 0;
+    const periodLabel =
+      hasMorning && hasAfternoon ? 'Mañana y tarde' : hasMorning ? 'Mañana' : 'Tarde';
+    const periodSections =
+      hasMorning && hasAfternoon
+        ? [
+            { id: 'MANANA', label: 'Mañana', blocks: morningBlocks },
+            { id: 'TARDE', label: 'Tarde', blocks: afternoonBlocks },
+          ]
+        : [{ id: hasMorning ? 'MANANA' : 'TARDE', label: null, blocks }];
+
+    return {
+      key: entry.key,
+      doctor: entry.doctor,
+      blocks,
+      periodLabel,
+      periodSections,
+      ariaLabel: `${entry.doctor.medico_nombre} · ${periodLabel}`,
+    };
+  });
+}
+
 export default function PatientPortal({ state, actions }) {
   const {
     disponibilidad,
@@ -145,12 +212,10 @@ export default function PatientPortal({ state, actions }) {
   const dates = useMemo(() => nextDates(selectedFecha, today), [selectedFecha, today]);
   const currentDoctor = medicosFiltrados.find((doctor) => String(doctor.id) === selectedMedico);
   const isLookupTab = portalTab === 'mis-citas' && !submittingReserva && !verificationLoading;
-  const visibleGroupedBlocks = useMemo(() => {
-    const entries = Object.entries(groupedBlocks || {});
-    if (selectedJornada === 'TODAS') return entries;
-    const suffix = selectedJornada === 'MANANA' ? '· Mañana' : '· Tarde';
-    return entries.filter(([group]) => group.endsWith(suffix));
-  }, [groupedBlocks, selectedJornada]);
+  const visibleDoctorGroups = useMemo(
+    () => buildVisibleDoctorGroups(groupedBlocks, disponibilidad?.bloques, selectedJornada),
+    [groupedBlocks, disponibilidad?.bloques, selectedJornada],
+  );
 
   const hasActiveFilters = Boolean(selectedEsp || selectedMedico || selectedJornada !== 'TODAS');
 
@@ -656,7 +721,7 @@ export default function PatientPortal({ state, actions }) {
                     >
                       Prueba otro día o consulta con cualquier profesional.
                     </EmptyState>
-                  ) : !visibleGroupedBlocks.length ? (
+                  ) : !visibleDoctorGroups.length ? (
                     <EmptyState
                       title="No hay horas en la jornada seleccionada"
                       action={
@@ -675,69 +740,78 @@ export default function PatientPortal({ state, actions }) {
                       initial={reduceMotion ? false : 'hidden'}
                       animate="visible"
                     >
-                      {visibleGroupedBlocks.map(([group, blocks]) => (
+                      {visibleDoctorGroups.map((group) => (
                         <motion.section
                           className="slot-group"
-                          key={group}
-                          aria-label={group}
+                          key={group.key}
+                          aria-label={group.ariaLabel}
                           variants={staggerItemVariants}
                         >
                           <div className="slot-group-heading">
                             <div className="slot-doctor-info">
                               <DoctorPhoto
-                                url={blocks[0].foto_url}
-                                name={blocks[0].medico_nombre}
+                                url={group.doctor.foto_url}
+                                name={group.doctor.medico_nombre}
                                 className="doctor-photo-md"
                               />
                               <div>
-                                <h3>{blocks[0].medico_nombre}</h3>
+                                <h3>{group.doctor.medico_nombre}</h3>
                                 <p>
-                                  {blocks[0].especialidad_nombre}
-                                  {blocks[0].box_atencion ? ` · ${blocks[0].box_atencion}` : ''}
+                                  {group.doctor.especialidad_nombre}
+                                  {group.doctor.box_atencion
+                                    ? ` · ${group.doctor.box_atencion}`
+                                    : ''}
                                 </p>
                               </div>
                             </div>
-                            <span className="muted">
-                              {group.endsWith('· Mañana') ? 'Mañana' : 'Tarde'}
-                            </span>
+                            <span className="muted">{group.periodLabel}</span>
                           </div>
-                          <div className="time-slots">
-                            {blocks.map((block, index) => (
-                              <button
-                                key={block.agenda_id}
-                                type="button"
-                                className="time-slot"
-                                style={{ '--slot-delay': `${Math.min(index, 5) * 25}ms` }}
-                                aria-pressed={selectedBloque?.agenda_id === block.agenda_id}
-                                aria-label={`${block.hora_inicio}, ${block.medico_nombre}, ${block.duracion_min} minutos`}
-                                aria-haspopup="dialog"
-                                onClick={(event) => {
-                                  bookingOpenerRef.current = event.currentTarget;
-                                  if (selectedBloque?.agenda_id !== block.agenda_id) {
-                                    resetRequestKey();
-                                    setSelectedBloque(block);
-                                    setReservaResult(null);
-                                    setBookingStep('datos');
-                                  }
-                                  setBookingOpen(true);
-                                }}
-                              >
-                                <span>{block.hora_inicio}</span>
-                                {selectedBloque?.agenda_id === block.agenda_id && (
-                                  <motion.span
-                                    className="time-slot-check"
-                                    initial={reduceMotion ? false : { scale: 0, opacity: 0 }}
-                                    animate={{ scale: 1, opacity: 1 }}
-                                    transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-                                  >
-                                    <Check size={16} aria-hidden="true" />
-                                  </motion.span>
+                          <div className="slot-periods">
+                            {group.periodSections.map((section) => (
+                              <div className="slot-period" key={section.id}>
+                                {section.label && (
+                                  <h4 className="slot-period-label">{section.label}</h4>
                                 )}
-                              </button>
+                                <div className="time-slots">
+                                  {section.blocks.map((block, index) => (
+                                    <button
+                                      key={block.agenda_id}
+                                      type="button"
+                                      className="time-slot"
+                                      style={{ '--slot-delay': `${Math.min(index, 5) * 25}ms` }}
+                                      aria-pressed={selectedBloque?.agenda_id === block.agenda_id}
+                                      aria-label={`${block.hora_inicio}, ${block.medico_nombre}, ${block.duracion_min} minutos`}
+                                      aria-haspopup="dialog"
+                                      onClick={(event) => {
+                                        bookingOpenerRef.current = event.currentTarget;
+                                        if (selectedBloque?.agenda_id !== block.agenda_id) {
+                                          resetRequestKey();
+                                          setSelectedBloque(block);
+                                          setReservaResult(null);
+                                          setBookingStep('datos');
+                                        }
+                                        setBookingOpen(true);
+                                      }}
+                                    >
+                                      <span>{block.hora_inicio}</span>
+                                      {selectedBloque?.agenda_id === block.agenda_id && (
+                                        <motion.span
+                                          className="time-slot-check"
+                                          initial={reduceMotion ? false : { scale: 0, opacity: 0 }}
+                                          animate={{ scale: 1, opacity: 1 }}
+                                          transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+                                        >
+                                          <Check size={16} aria-hidden="true" />
+                                        </motion.span>
+                                      )}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
                             ))}
                           </div>
                           {selectedBloque &&
-                            blocks.some(
+                            group.blocks.some(
                               (block) => block.agenda_id === selectedBloque.agenda_id,
                             ) && (
                               <div

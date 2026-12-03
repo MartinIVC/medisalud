@@ -203,7 +203,10 @@ export default function usePatientPortal({
   const groupedBlocks = useMemo(
     () =>
       (disponibilidad.bloques || []).reduce((groups, block) => {
-        const key = `${block.medico_nombre} · ${Number(block.hora_inicio.slice(0, 2)) < 12 ? 'Mañana' : 'Tarde'}`;
+        const key =
+          block.medico_id !== undefined && block.medico_id !== null
+            ? `doctor:${block.medico_id}`
+            : `name:${block.medico_nombre}`;
         (groups[key] ||= []).push(block);
         return groups;
       }, {}),

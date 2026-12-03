@@ -763,6 +763,17 @@ strong {
   font-size: 13px;
   margin-top: var(--space-1);
 }
+.slot-periods {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.slot-period-label {
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
 .time-slots {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
