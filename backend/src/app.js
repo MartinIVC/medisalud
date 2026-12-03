@@ -16,8 +16,44 @@ const {
   processVerificationQueue,
 } = require('./notifications/verification-worker');
 const { errorHandler, sendError, asyncHandler } = require('./middleware/errors');
+const { isProductionEnv } = require('./utils/public-url');
 
 const DEFAULT_FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
+
+function normalizeOrigin(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
+function resolveAllowedCorsOrigins(env = process.env) {
+  const allowed = new Set();
+  const explicitList = String(env.CORS_ORIGINS || '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  for (const candidate of [...explicitList, env.PUBLIC_WEB_URL, env.RENDER_EXTERNAL_URL]) {
+    const origin = normalizeOrigin(candidate);
+    if (origin) allowed.add(origin);
+  }
+  return allowed;
+}
+
+function resolveCorsOptions(env = process.env) {
+  if (!isProductionEnv(env)) return {};
+  const allowedOrigins = resolveAllowedCorsOrigins(env);
+  return {
+    origin(requestOrigin, callback) {
+      if (!requestOrigin) return callback(null, true);
+      const normalized = normalizeOrigin(requestOrigin);
+      return callback(null, Boolean(normalized && allowedOrigins.has(normalized)));
+    },
+  };
+}
 
 function resolveTrustProxy(env = process.env) {
   if (env.TRUST_PROXY === undefined || env.TRUST_PROXY === '') return 1;
@@ -45,7 +81,13 @@ function createApp({
     verificationWorker ||
     (database === pool ? processVerificationQueue : createVerificationWorker({ database }));
 
-  app.use(cors());
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+  app.use(cors(resolveCorsOptions(env)));
   app.use(express.json());
 
   app.post(
@@ -136,4 +178,10 @@ function createApp({
   return app;
 }
 
-module.exports = { createApp, app: createApp(), resolveTrustProxy };
+module.exports = {
+  createApp,
+  app: createApp(),
+  resolveTrustProxy,
+  resolveCorsOptions,
+  resolveAllowedCorsOrigins,
+};

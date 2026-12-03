@@ -7,6 +7,7 @@ const { recordAuditEvent } = require('./auditoria');
 const { normalizeEmail } = require('../utils/email');
 const { hashSecretToken } = require('./verificacion-correo');
 const { assertNoPatientOverlap, assertNoBoxOverlap } = require('./conflictos-cita');
+const { resolvePublicWebUrl } = require('../utils/public-url');
 
 const SERIALIZATION_MAX_ATTEMPTS = 5;
 const RESERVATION_LOCK_TIMEOUT = '1500ms';
@@ -49,7 +50,7 @@ async function createReservation({
   database = defaultPool,
   values,
   secretary,
-  publicWebUrl = process.env.PUBLIC_WEB_URL || 'http://localhost:5173',
+  publicWebUrl = resolvePublicWebUrl(),
   enqueueConfirmation = enqueueConfirmationEmail,
   randomBytes = crypto.randomBytes,
 }) {
@@ -133,17 +134,23 @@ async function createReservation({
 
       if (isWeb) {
         const authResult = await client.query(
-          `SELECT token_hash, paciente_rut, correo_normalizado, expira_en, consumida_en
+          `SELECT token_hash, paciente_rut, correo_normalizado, expira_en, consumida_en,
+                  (expira_en <= NOW()) AS expirada
            FROM autorizaciones_reserva_correo
            WHERE token_hash = $1
            FOR UPDATE`,
           [authTokenHash],
         );
         const authRow = authResult.rows[0];
+        const authExpired = authRow
+          ? typeof authRow.expirada === 'boolean'
+            ? authRow.expirada
+            : new Date(authRow.expira_en).getTime() <= Date.now()
+          : true;
         if (
           !authRow ||
           authRow.consumida_en ||
-          new Date(authRow.expira_en).getTime() <= Date.now() ||
+          authExpired ||
           authRow.paciente_rut !== normalizedValues.rut ||
           authRow.correo_normalizado !== normalizedEmail
         ) {

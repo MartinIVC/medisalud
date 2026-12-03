@@ -68,7 +68,7 @@ BEGIN
         END IF;
 
         FOR dia IN 0..6 LOOP
-            fecha_actual := CURRENT_DATE + dia;
+            fecha_actual := (NOW() AT TIME ZONE 'America/Santiago')::DATE + dia;
             h_actual := '09:00'::TIME;
 
             WHILE h_actual < h_fin_jornada LOOP
@@ -104,7 +104,7 @@ DECLARE
 BEGIN
     SELECT id INTO v_agenda_id
     FROM agendas
-    WHERE medico_id = 1 AND fecha = CURRENT_DATE AND hora_inicio = '10:00'::TIME
+    WHERE medico_id = 1 AND fecha = (NOW() AT TIME ZONE 'America/Santiago')::DATE AND hora_inicio = '10:00'::TIME
     LIMIT 1;
 
     IF v_agenda_id IS NOT NULL THEN

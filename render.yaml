@@ -18,6 +18,10 @@ services:
         value: 'true'
       - key: DB_POOL_MAX
         value: '10'
+      - key: DB_CONNECTION_TIMEOUT_MS
+        value: '15000'
+      - key: NOTIFICATION_POLL_INTERVAL_MS
+        value: '60000'
       - key: TRUST_PROXY
         value: '1'
       - key: VERIFICATION_MAX_SENDS_PER_IP
@@ -27,6 +31,16 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: PUBLIC_WEB_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: SENDGRID_API_KEY
+        sync: false
+      - key: SENDGRID_FROM
+        sync: false
+      - key: SENDGRID_FROM_NAME
+        value: Centro Médico Medisalud
+      - key: SENDGRID_REPLY_TO
         sync: false
       - key: SMTP_HOST
         sync: false

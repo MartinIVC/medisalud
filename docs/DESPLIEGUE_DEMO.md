@@ -27,18 +27,24 @@ DATABASE_URL="postgresql://..." node backend/src/cli/secretarias.js crear secret
 
 ---
 
-## 2. Configurar correo SMTP para los códigos OTP (MED-29)
+## 2. Configurar proveedor de correo para los códigos OTP (MED-29)
 
-El portal público web exige verificar el correo con un código de 6 dígitos antes de reservar o consultar citas. Para que funcione en vivo durante la presentación, configura uno de estos proveedores gratuitos:
+El portal público web exige verificar el correo con un código de 6 dígitos antes de reservar o consultar citas. Para que funcione en vivo durante la presentación, configura uno de estos proveedores:
 
-- **Opción A — Brevo SMTP Free** (300 correos/día gratis, sin tarjeta):
+- **Opción A — SendGrid API v3** *(tiene prioridad automática sobre SMTP si se definen `SENDGRID_API_KEY` y `SENDGRID_FROM`)*:
+  - `SENDGRID_API_KEY=<tu API Key de SendGrid con permiso Mail Send>`
+  - `SENDGRID_FROM=<correo remitente verificado o "Centro Médico Medisalud <correo@dominio>">`
+  - `SENDGRID_FROM_NAME=Centro Médico Medisalud` *(opcional si `SENDGRID_FROM` no incluye nombre)*
+  - `SENDGRID_REPLY_TO=<correo de respuesta>` *(opcional)*
+  - *(Para evitar que los correos caigan en spam, autentica tu dominio con SPF/DKIM en SendGrid en lugar de usar un remitente `@gmail.com`/`@outlook.com` con Single Sender Verification.)*
+- **Opción B — Brevo SMTP Free** (300 correos/día gratis, sin tarjeta):
   - `SMTP_HOST=smtp-relay.brevo.com`
   - `SMTP_PORT=587`
   - `SMTP_SECURE=false`
   - `SMTP_USER=<tu login SMTP de Brevo>`
   - `SMTP_PASS=<tu clave SMTP de Brevo>`
   - `SMTP_FROM=<tu correo remitente verificado en Brevo>`
-- **Opción B — Gmail con Contraseña de Aplicación** (cuenta dedicada al demo con 2FA activado):
+- **Opción C — Gmail con Contraseña de Aplicación** (cuenta dedicada al demo con 2FA activado):
   - `SMTP_HOST=smtp.gmail.com`
   - `SMTP_PORT=587`
   - `SMTP_SECURE=false`
@@ -73,11 +79,15 @@ Puedes desplegar usando el archivo [`render.yaml`](../render.yaml) incluido (**N
 | `DATABASE_URL` | *(cadena de Neon)* | El backend activa SSL automáticamente para hosts remotos. |
 | `DB_SSL` | `true` | Fuerza TLS hacia PostgreSQL. |
 | `DB_POOL_MAX` | `10` | Evita exceder el límite de conexiones del plan gratuito. |
+| `DB_CONNECTION_TIMEOUT_MS` | `15000` | Tolera el despertar (*scale-to-zero*) de Neon sin errores transitorios. |
+| `NOTIFICATION_POLL_INTERVAL_MS` | `60000` | Intervalo del poller de respaldo en producción para ahorrar compute en Neon. |
 | `TRUST_PROXY` | `1` | Lee la IP real del cliente detrás del reverse proxy de Render. |
 | `VERIFICATION_HMAC_SECRET` | *(generar con `openssl rand -hex 32`)* | Obligatorio en producción (`>= 32` caracteres aleatorios sin palabras de demo). |
-| `PUBLIC_WEB_URL` | `https://<tu-app>.onrender.com` | Usado para los enlaces `/?cita_token=...` en correos. |
+| `PUBLIC_WEB_URL` | `https://<tu-app>.onrender.com` | Usado para enlaces `/?cita_token=...` y CORS (respaldado por `RENDER_EXTERNAL_URL`). |
+| `CORS_ORIGINS` | *(opcional, orígenes separados por coma)* | Orígenes adicionales permitidos en producción además de `PUBLIC_WEB_URL`/`RENDER_EXTERNAL_URL`. |
 | `VERIFICATION_MAX_SENDS_PER_IP` | `100` | Evita topes `429` cuando toda la sala comparte el mismo WiFi universitario. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | *(del paso 2)* | Habilita envío real de OTP, comprobantes y avisos. |
+| `SENDGRID_API_KEY`, `SENDGRID_FROM`, `SENDGRID_FROM_NAME`, `SENDGRID_REPLY_TO` | *(del paso 2, Opción A)* | Envío vía SendGrid API v3 (tiene prioridad sobre `SMTP_*`). |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | *(del paso 2, Opciones B/C)* | Alternativa SMTP si no se configura SendGrid. |
 
 Una vez publicado, abre `https://<tu-app>.onrender.com/api/health` y verifica `"ok": true` y `"database_status": "CONNECTED"`.
 
